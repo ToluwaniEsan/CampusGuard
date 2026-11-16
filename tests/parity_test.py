@@ -35,7 +35,26 @@ inputs += [{"text": t, "sender": s} for t, s in [
     ("Jay commented on your post. See the conversation on LinkedIn: https://www.linkedin.com/feed/x", "LinkedIn <notifications-noreply@linkedin.com>"),
     ("You paid $387.51 to GeekTech-Solutions. If you did not make this payment call (877)-591-9759 to cancel your order.", "Billing Team <billing@geektech-pay.com>"),
     ("[cs-list] Re: lab 3 question\n> does anyone know when it's due?\nFriday at 5pm. On Tue, Jay wrote:", "Course list <cs-list@lists.example.org>"),
-    ("Your order #A1234 has shipped. Track it on our site: https://www.amazon.com/track", "Amazon.com <shipment-tracking@amazon.com>")]]
+    ("Your order #A1234 has shipped. Track it on our site: https://www.amazon.com/track", "Amazon.com <shipment-tracking@amazon.com>"),
+    # v2.5 brand registry: real brand domain with links home, links elsewhere, risky asks, and pretenders
+    ("Your order has shipped. Track it at https://track-parcel.xyz/amazon", "Amazon.com <shipment-tracking@amazon.com>"),
+    ("Payment received. View receipt https://www.paypal.com/activity and https://click.sendgrid.net/x", "PayPal <service@paypal.com>"),
+    ("Confirm your password and SSN now https://www.paypal.com/verify", "PayPal <service@paypal.com>"),
+    ("Your account is limited. Restore access https://paypal-restore.com/login", "PayPal Service <alert@secure-mailer.net>"),
+    ("Your Netflix payment failed. Update billing now https://netflix-billing.info", "Netflix <billing@mailer-notify.com>"),
+    ("Hey girl, new post on the blog this week https://thatgoddesschick.com/post", "That Goddess Chick <hi@thatgoddesschick.com>"),
+    ("Please call our support line at 1-888-555-0199 to cancel the $499 charge", "Geek Squad <billing@samsungusa.com>"),
+    ("Big savings this weekend on TVs https://www.samsung.com/us/offers", "Samsung <info@samsungusa.com>"),
+    ("You have a new connection request https://www.linkedin.com/comm/mynetwork", "LinkedIn <invitations@linkedin.com>"),
+    ("Your Chase card statement is ready https://chase-secure-alerts.com", "Chase Bank <alerts@notify-mail.com>"),
+    # v2.5 made-up sender domains
+    ("Schedule your local heart screening today. Book now https://lls-offer.com/x", "Life Line Screening Partner <no-reply@fcbybwlsqcegwjn.com>"),
+    ("Stop throwing out money: pay no interest until 2027 https://fb-offers.com/x", "FinanceBuzz <U9ZH8TCX@DH41YUCEFG6LB11W0OMT3O18URZ4>"),
+    ("Your weekly digest is here https://greenhydrant.com/news", "Green Hydrant <news@greenhydrant.com>"),
+    ("Your account security settings changed. Review now https://secure-review.com/x", "C\u200boi\u200bnb\u200base Security Teams <cj@durhamregionjunk.com>"),
+    ("Your account security settings changed.", "Kraken\U000E0139 Account Team <dj@moepisa.com.mx>"),
+    ("AARP membership brings more to everyday life", "AARP Benefits Offer <no-reply@DIHJOVp.\U0001F61E\U0001F61E>"),
+    ("Privet, see you soon", "\u0418\u0432\u0430\u043d <ivan@mail.ru>")]]
 tmp = ROOT / "tests" / "_in.jsonl"; out = ROOT / "tests" / "_out.jsonl"
 tmp.write_text("\n".join(json.dumps(x) for x in inputs))
 subprocess.run(["node", str(ROOT / "tests/parity_run.js"), str(tmp), str(out)], check=True)

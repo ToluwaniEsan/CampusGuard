@@ -214,7 +214,7 @@
       "kind": "IRS refund",
       "label": 1,
       "verdict": "High Risk",
-      "risk": 0.999,
+      "risk": 0.9993,
       "msg": 0.999,
       "top_flags": [
         "Wording common in scams",
@@ -379,22 +379,22 @@
       "kind": "Amazon order",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.0885,
+      "risk": 0.0472,
       "msg": 0.036,
       "top_flags": [
         "Claims to be an official office or service"
       ],
-      "explanation": "This looks safe (risk score 9/100). One thing to keep in mind: claims to be an official office or service."
+      "explanation": "This looks safe (risk score 5/100). One thing to keep in mind: claims to be an official office or service."
     },
     {
       "id": "L02",
       "kind": "Google security (real)",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.5191,
+      "risk": 0.2077,
       "msg": 0.1105,
       "top_flags": [],
-      "explanation": "This looks safe (risk score 52/100). We didn't find strong warning signs."
+      "explanation": "This looks safe (risk score 21/100). We didn't find strong warning signs."
     },
     {
       "id": "L03",
@@ -411,25 +411,25 @@
       "kind": "Handshake",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.0041,
+      "risk": 0.0054,
       "msg": 0.0054,
       "top_flags": [
         "Claims to be an official office or service"
       ],
-      "explanation": "This looks safe (risk score 0/100). One thing to keep in mind: claims to be an official office or service."
+      "explanation": "This looks safe (risk score 1/100). One thing to keep in mind: claims to be an official office or service."
     },
     {
       "id": "L05",
       "kind": "Bank alert (real)",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.0047,
+      "risk": 0.0063,
       "msg": 0.0063,
       "top_flags": [
         "Claims to be an official office or service",
         "Too-good-to-be-true money or prize"
       ],
-      "explanation": "This looks safe (risk score 0/100). One thing to keep in mind: claims to be an official office or service."
+      "explanation": "This looks safe (risk score 1/100). One thing to keep in mind: claims to be an official office or service."
     },
     {
       "id": "L06",
@@ -446,10 +446,10 @@
       "kind": "Canvas (real)",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.1403,
+      "risk": 0.0748,
       "msg": 0.1741,
       "top_flags": [],
-      "explanation": "This looks safe (risk score 14/100). We didn't find strong warning signs."
+      "explanation": "This looks safe (risk score 7/100). We didn't find strong warning signs."
     },
     {
       "id": "L08",
@@ -503,10 +503,10 @@
       "kind": "LinkedIn",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.0439,
+      "risk": 0.0586,
       "msg": 0.0586,
       "top_flags": [],
-      "explanation": "This looks safe (risk score 4/100). We didn't find strong warning signs."
+      "explanation": "This looks safe (risk score 6/100). We didn't find strong warning signs."
     },
     {
       "id": "L13",
@@ -523,12 +523,12 @@
       "kind": "Receipt",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.0124,
+      "risk": 0.0166,
       "msg": 0.0166,
       "top_flags": [
         "Too-good-to-be-true money or prize"
       ],
-      "explanation": "This looks safe (risk score 1/100). One thing to keep in mind: too-good-to-be-true money or prize."
+      "explanation": "This looks safe (risk score 2/100). One thing to keep in mind: too-good-to-be-true money or prize."
     },
     {
       "id": "L15",
@@ -559,12 +559,12 @@
       "kind": "Package (real)",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.0893,
+      "risk": 0.0476,
       "msg": 0.038,
       "top_flags": [
         "Claims to be an official office or service"
       ],
-      "explanation": "This looks safe (risk score 9/100). One thing to keep in mind: claims to be an official office or service."
+      "explanation": "This looks safe (risk score 5/100). One thing to keep in mind: claims to be an official office or service."
     },
     {
       "id": "L18",
@@ -593,12 +593,12 @@
       "kind": "GitHub",
       "label": 0,
       "verdict": "Likely Safe",
-      "risk": 0.3393,
+      "risk": 0.181,
       "msg": 0.4524,
       "top_flags": [
         "Asks for your password or login"
       ],
-      "explanation": "This looks safe (risk score 34/100). One thing to keep in mind: asks for your password or login."
+      "explanation": "This looks safe (risk score 18/100). One thing to keep in mind: asks for your password or login."
     }
   ]
 }

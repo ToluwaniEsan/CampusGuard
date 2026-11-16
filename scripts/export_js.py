@@ -24,6 +24,7 @@ from campusguard.model import CHAR_MAX, CHAR_MIN, TOKEN_SRC, r7  # noqa: E402
 
 
 from campusguard import category as CAT  # noqa: E402
+from campusguard import brands as BR  # noqa: E402
 
 
 def main():
@@ -88,6 +89,8 @@ def main():
             "lookalike_keywords": F.LOOKALIKE_KEYWORDS,
             "free_hosts": F.FREE_HOSTS,
             "attack_words": F.ATTACK_WORDS,
+            "letter_bigrams": F.LETTER_BIGRAMS, "random_domain_min_len": F.RANDOM_DOMAIN_MIN_LEN,
+            "random_domain_cutoff": F.RANDOM_DOMAIN_CUTOFF,
         },
         "infer": {
             "actions": PR.ACTIONS, "default_action": PR.DEFAULT_ACTION, "safe_action": PR.SAFE_ACTION,
@@ -101,6 +104,11 @@ def main():
             "cues": {k: v.pattern for k, v in CAT.CUES.items()}, "labels": CAT.CATEGORY_LABELS,
             "social_platforms": CAT.SOCIAL_PLATFORMS, "mailing_services": CAT.MAILING_SERVICES,
             "discount": CAT.CATEGORY_DISCOUNT, "pull": CAT.CATEGORY_PULL, "danger_flags": CAT.DANGER_FLAGS,
+        },
+        "brands": {
+            "domain": BR.BRAND_DOMAIN, "names": BR.BRAND_NAMES, "sending_services": BR.SENDING_SERVICES,
+            "claim_rx": {k: v.pattern for k, v in BR.BRAND_CLAIM_RX.items()},
+            "discount": PR.BRAND_DISCOUNT, "pull": PR.BRAND_PULL, "risky_flags": PR.BRAND_RISKY_FLAGS,
         },
         "psl": json.loads((ROOT / "campusguard" / "psl_rules.json").read_text()),
     }

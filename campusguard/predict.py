@@ -14,6 +14,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 
+from .brands import brand_of_domain, brand_claimed, link_belongs, BRAND_NAMES
 from .category import classify as classify_category, CATEGORY_DISCOUNT, CATEGORY_PULL, DANGER_FLAGS
 from .features import (ENGINEERED_NAMES, FREE_MAIL, TRUSTED_BRANDS, TRUSTED_CAMPUS_DOMAINS, URL_MODEL_FEATURES,
                        URL_MODEL_LABELS, flag_meta, lookalike_of, message_features, sender_profile, url_struct)
@@ -46,9 +47,13 @@ STRUCT_FLOOR = 0.6   # IP-host, lookalike or punycode link present (part of the 
 # legitimate mail in the training sources.
 REQUEST_FLOOR = 0.7
 REQUEST_FLOOR_FLAGS = ["asks_for_secrets", "gift_card_request"]
+# v2.5 brand registry: a brand's real domain with every link back to that brand
+BRAND_DISCOUNT = 0.6
+BRAND_PULL = 0.30
+BRAND_RISKY_FLAGS = ["asks_for_secrets", "upfront_payment", "gift_card_request", "sensitive_info", "threat"]
 # --- From line: the content leads, the sender only nudges (v2.2) -----------------------
 # A suspicious sender closes at most this share of the gap between the content score and 100%.
-SENDER_PULL = {"sender_lookalike": 0.30, "sender_display_mismatch": 0.20, "sender_freemail": 0.20}
+SENDER_PULL = {"sender_lookalike": 0.30, "sender_display_mismatch": 0.20, "sender_freemail": 0.20, "sender_random_domain": 0.20, "sender_hidden_chars": 0.30}
 # An official sender removes at most this share of the content score, and only when the
 # content makes no risky request and every link is official. Hacked accounts are real.
 TRUSTED_SENDER_DISCOUNT = 0.25
@@ -97,6 +102,12 @@ def build_sender_check(prof, effect, rate, content, final, risky_request):
             det = f"@{d} is not a personal mailbox"
         checks.append({"id": "freemail", "label": "Official-sounding sender on a personal mailbox",
                        "hit": "sender_freemail" in hit_names, "detail": det})
+        if "sender_hidden_chars" in hit_names:
+            checks.append({"id": "hidden_chars", "label": "Name hides look-alike letters", "hit": True,
+                           "detail": "The name uses invisible or other-alphabet letters"})
+        if "sender_random_domain" in hit_names:
+            det = next(h[2] for h in prof["hits"] if h[0] == "sender_random_domain")
+            checks.append({"id": "random_domain", "label": "Made-up sending domain", "hit": True, "detail": f"@{d} {det}"})
         checks.append({"id": "official", "label": "On the trusted-domain list", "hit": prof["official"],
                        "detail": f"{d} is on the trusted list" if prof["official"] else f"{d} is not on the trusted list"})
         if prof["official"]:
@@ -273,6 +284,8 @@ class CampusGuard:
                 ev = [prof["domain"]] + [e[2] for n in risky_asks for e in evidence.get(n, [])][:2]
                 sender_flags.append({"flag": "sender_trusted_risky_request", "label": label, "why": why,
                                      "contribution": None, "severity": "High", "evidence": ev})
+            elif brand_of_domain(prof["domain"]):
+                effect = "brand"                          # handled by the brand step below
             elif all_links_official:
                 effect, rate = "lower", TRUSTED_SENDER_DISCOUNT
                 risk = risk * (1.0 - TRUSTED_SENDER_DISCOUNT)
@@ -282,6 +295,29 @@ class CampusGuard:
 
         # ---- 3. what kind of email it is (v2.4): a bounded nudge, never a loophole
         cat = classify_category(text, prof, [r["parts"]["registered_domain"] for r in url_reports], category_hint)
+
+        # ---- 3a. brand registry (v2.5): proof of sender, not looks
+        brand = brand_of_domain(prof["domain"]) if prof else ""
+        claimed = brand_claimed(prof["display_name"]) if prof else ""
+        brand_effect = "none"
+        if brand and effect == "brand":
+            risky_brand = any(feats.get(n, 0) > 0 for n in BRAND_RISKY_FLAGS) or cat["callback"]
+            # positive proof: at least one link to the brand itself, and none anywhere else
+            links_ok = (any(brand_of_domain(r["parts"]["registered_domain"]) == brand for r in url_reports)
+                        and all(link_belongs(r["parts"]["registered_domain"], brand) for r in url_reports))
+            if links_ok and not risky_brand:
+                brand_effect = "lower"
+                risk = risk * (1.0 - BRAND_DISCOUNT)
+                good.insert(0, f"Sent from {BRAND_NAMES[brand]}'s real domain, and every link goes back to {BRAND_NAMES[brand]}")
+            else:
+                brand_effect = "links_elsewhere" if not links_ok else "risky_request"
+        elif (claimed and prof and prof["domain"] and not hits and brand_of_domain(prof["domain"]) != claimed
+              and prof["domain"] not in TRUSTED_CAMPUS_DOMAINS):
+            brand_effect = "pretend"
+            risk = risk + BRAND_PULL * (1.0 - risk)
+            label, why = flag_meta("brand_pretend")
+            sender_flags.append({"flag": "brand_pretend", "label": f"Pretends to be {BRAND_NAMES[claimed]}", "why": why,
+                                 "contribution": None, "severity": "High", "evidence": [prof["address"], f"not a {BRAND_NAMES[claimed]} domain"]})
         danger = (any(feats.get(n, 0) > 0 for n in DANGER_FLAGS) or bool(hits) or cat["callback"]
                   or any(s["ip_host"] or s["lookalike"] or s["punycode"] for s in url_structs))
         cat_effect, cat_rate = "none", 0.0
@@ -299,12 +335,12 @@ class CampusGuard:
                     sender_flags.append({"flag": name, "label": label, "why": why, "contribution": None,
                                          "severity": "High" if name == "category_fake_social" else "Medium", "evidence": ev})
         elif (cat["category"] in ("promotions", "updates", "forums", "social") and cat["consistent"]
-              and not danger and effect != "lower"):
+              and not danger and effect != "lower" and brand_effect == "none"):
             cat_effect, cat_rate = "lower", CATEGORY_DISCOUNT
             risk = risk * (1.0 - CATEGORY_DISCOUNT)
             good.insert(0, f"{cat['label']} email whose links all go back to the sender")
         category = {"id": cat["category"], "label": cat["label"], "signals": cat["signals"], "effect": cat_effect,
-                    "rate": cat_rate, "consistent": cat["consistent"]}
+                    "rate": cat_rate, "consistent": cat["consistent"], "brand": brand or claimed, "brand_effect": brand_effect}
         level = self._level(risk)
         if level == "low":
             # v2.3: the general wording flag only explains a warning; on a safe verdict it confuses

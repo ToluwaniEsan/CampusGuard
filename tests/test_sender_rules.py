@@ -2,7 +2,8 @@
 import json, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
-from campusguard.predict import CampusGuard, SENDER_PULL, TRUSTED_SENDER_DISCOUNT
+from campusguard.predict import CampusGuard, SENDER_PULL, TRUSTED_SENDER_DISCOUNT, BRAND_DISCOUNT, BRAND_PULL
+from campusguard.category import CATEGORY_DISCOUNT, CATEGORY_PULL
 cg = CampusGuard()
 HACK = "Dear Student, your account will be suspended today. Reply with your username and password to keep access. IT Help Desk"
 CLEAN = "Hi all, the lab report is due Friday at midnight on Canvas. Office hours are Thursday 1-3pm. See you in class."
@@ -27,7 +28,11 @@ for f in ["realistic_battery", "blind_battery"]:
         x = json.loads(l); o = cg.analyze(x["text"], x.get("sender"))
         if o["input_type"] != "message": continue
         c, fr = o["content_score"], o["risk_score"]
-        bound = max(SENDER_PULL.values()) * (1 - c) if fr >= c else TRUSTED_SENDER_DISCOUNT * c
+        # v2.5: the From line, the email type and the brand registry each nudge once, with fixed caps
+        cat = o.get("category") or {}
+        down = BRAND_DISCOUNT if cat.get("brand_effect") == "lower" else 1 - (1 - TRUSTED_SENDER_DISCOUNT) * (1 - CATEGORY_DISCOUNT)
+        up = 1 - (1 - max(SENDER_PULL.values())) * (1 - BRAND_PULL) * (1 - max(CATEGORY_PULL.values()))
+        bound = up * (1 - c) if fr >= c else down * c
         worst = max(worst, abs(fr - c) - bound)
-check("sender effect within bounds on all 85 battery messages", worst <= 1e-3, f"max overshoot {worst:.4f}")
+check("sender, type and brand effects within bounds on all 85 battery messages", worst <= 1e-3, f"max overshoot {worst:.4f}")
 sys.exit(1 if fails else 0)

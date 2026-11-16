@@ -77,6 +77,17 @@
     const brandKeys = Object.keys(C.trusted_brands);
     const brandVals = brandKeys.map(k => C.trusted_brands[k]);
     const trustedAll = C.trusted_campus_domains.concat(brandKeys);
+    // v2.5 brand registry (mirrors campusguard/brands.py)
+    const BR = M.brands || { domain: {}, names: {}, sending_services: [], claim_rx: {}, discount: 0, pull: 0, risky_flags: [] };
+    const BR_CLAIM = Object.keys(BR.claim_rx).map(k => [k, new RegExp(BR.claim_rx[k], "i")]);
+    const brandOfDomain = d => (d && Object.prototype.hasOwnProperty.call(BR.domain, d.toLowerCase())) ? BR.domain[d.toLowerCase()] : "";
+    function brandClaimed(name) {
+      name = pyStrip(name || "");
+      if (!name) return "";
+      for (const [k, rx] of BR_CLAIM) if (rx.test(name)) return k;
+      return "";
+    }
+    const linkBelongs = (d, brand) => !d || BR.sending_services.indexOf(d) !== -1 || brandOfDomain(d) === brand;
     const SHOUT = /\b[A-Z]{4,}(?:\s+[A-Z]{2,})+\b|!{2,}/g;
     const DISPLAY = /^\s*"?([^"<]*?)"?\s*</;
     const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
@@ -221,7 +232,7 @@
       return rem === "" || ATTACK.indexOf(rem) !== -1 || ATTACK.some(w => w.length >= 3 && (rem.startsWith(w) || rem.endsWith(w)));
     }
     function lookalikeOf(sld, sub_, registered) {
-      if (!registered || trustedAll.indexOf(registered) !== -1) return "";
+      if (!registered || trustedAll.indexOf(registered) !== -1 || brandOfDomain(registered)) return "";
       const tld = registered.split(".").pop();
       const riskyHost = C.suspicious_tlds.indexOf(tld) !== -1 || (C.free_hosts || []).indexOf(registered) !== -1 ||
         sld.indexOf("-") !== -1 || C.sensitive_url_words.some(w => sld.indexOf(w) !== -1);
@@ -389,6 +400,22 @@
 
     const OFFICIAL_DISPLAY_WORDS = ["office", "aid", "help desk", "helpdesk", "it ", "services", "support", "admin",
       "department", "registrar", "bursar", "payroll", "security", "university", "team"];
+    // v2.5: machine-made sender domains (mirrors features.random_domain)
+    function letterPlausibility(word) {
+      const w = word.toLowerCase().replace(/[^a-z]/g, "");
+      if (w.length < 2) return 0;
+      let t = 0;
+      for (let i = 0; i + 1 < w.length; i++) t += C.letter_bigrams[w[i] + w[i + 1]];
+      return t / (w.length - 1);
+    }
+    function randomDomain(sld, suffix) {
+      if (!suffix) return "no_suffix";
+      if (sld.length >= C.random_domain_min_len && /^[a-z]+$/i.test(sld) && letterPlausibility(sld) <= C.random_domain_cutoff) return "random";
+      return "";
+    }
+    const HIDDEN_CHARS_RX = /[\u200b-\u200f\u2060\ufeff\u{E0000}-\u{E01EF}]/u;
+    const MIXED_SCRIPT_RX = /(?:[a-zA-Z][\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u03ff\u0400-\u04ff][a-zA-Z])/;
+    const LOOSE_ADDR_RX = /<\s*([^\s<>@]+@[^\s<>@]+?)\s*>/;
     function senderProfile(sender) {
       if (!sender || !pyStrip(sender)) return null;
       const dm = DISPLAY.exec(sender);
@@ -396,7 +423,17 @@
       const m = EMAIL_ONE.exec(sender);
       const prof = { raw: pyStrip(sender), display_name: displayRaw, address: "", local: "", host: "", subdomain: "", domain: "",
         freemail: false, official: false, lookalike: "", claims: [], official_words: [], hits: [] };
-      if (!m) return prof;
+      const hidden = HIDDEN_CHARS_RX.test(displayRaw) || MIXED_SCRIPT_RX.test(displayRaw);
+      if (!m) {
+        const lm = LOOSE_ADDR_RX.exec(sender);
+        if (lm) {
+          const a = lm[1].toLowerCase();
+          Object.assign(prof, { address: a, local: a.split("@")[0], host: a.split("@").pop(), domain: a.split("@").pop(),
+            hits: [["sender_random_domain", a, "has no real domain ending"]] });
+        }
+        if (hidden) prof.hits = prof.hits.concat([["sender_hidden_chars", prof.address || displayRaw, "hidden or mixed-alphabet letters in the name"]]);
+        return prof;
+      }
       const addr = m[0].toLowerCase();
       const localRaw = addr.split("@")[0], dom = addr.split("@").pop();
       const [sb, sld, suffix] = splitHost(dom);
@@ -410,11 +447,14 @@
       OFFICIAL_DISPLAY_WORDS.filter(w => (display + " ").indexOf(w) !== -1).concat(C.official_local_words.filter(w => local.indexOf(w) !== -1))
         .forEach(w => { const t = pyStrip(w); if (words.indexOf(t) === -1) words.push(t); });
       const freemail = C.free_mail.indexOf(registered) !== -1;
-      const trusted = C.trusted_campus_domains.indexOf(registered) !== -1 || brandKeys.indexOf(registered) !== -1;
+      const trusted = C.trusted_campus_domains.indexOf(registered) !== -1 || brandKeys.indexOf(registered) !== -1 || !!brandOfDomain(registered);
       const hits = [];
       if (look) hits.push(["sender_lookalike", addr, look]);
       if (!trusted && !look && (claimsCampus || (claimsBrand.length && !freemail))) hits.push(["sender_display_mismatch", addr, display]);
       if (freemail && (claimsBrand.length || words.length)) hits.push(["sender_freemail", addr, display]);
+      const rnd = (trusted || look) ? "" : randomDomain(sld, suffix);
+      if (rnd) hits.push(["sender_random_domain", addr, rnd === "no_suffix" ? "has no real domain ending" : "domain name looks machine-made"]);
+      if (hidden) hits.push(["sender_hidden_chars", addr, "hidden or mixed-alphabet letters in the name"]);
       Object.assign(prof, { address: addr, local: localRaw, host: dom, subdomain: sb, domain: registered, freemail,
         official: trusted && !freemail, lookalike: look, claims: (claimsCampus ? ["AAMU"] : []).concat(claimsBrand), official_words: words, hits });
       return prof;
@@ -441,6 +481,12 @@
         else if (prof.freemail) det = "@" + d + " is a personal mailbox, which is normal for a person";
         else det = "@" + d + " is not a personal mailbox";
         checks.push({ id: "freemail", label: "Official-sounding sender on a personal mailbox", hit: hn.indexOf("sender_freemail") !== -1, detail: det });
+        if (hn.indexOf("sender_hidden_chars") !== -1)
+          checks.push({ id: "hidden_chars", label: "Name hides look-alike letters", hit: true, detail: "The name uses invisible or other-alphabet letters" });
+        if (hn.indexOf("sender_random_domain") !== -1) {
+          const det = prof.hits.find(h => h[0] === "sender_random_domain")[2];
+          checks.push({ id: "random_domain", label: "Made-up sending domain", hit: true, detail: "@" + d + " " + det });
+        }
         checks.push({ id: "official", label: "On the trusted-domain list", hit: prof.official,
           detail: prof.official ? d + " is on the trusted list" : d + " is not on the trusted list" });
         if (prof.official) checks.push({ id: "risky_request", label: "Message asks for passwords, codes or money", hit: riskyRequest,
@@ -721,6 +767,8 @@
           const [label, why] = flagMeta("sender_trusted_risky_request");
           const ev = [prof.domain].concat([].concat(...riskyAsks.map(n => (mf.evidence[n] || []).map(e => e[2]))).slice(0, 2));
           senderFlags.push({ flag: "sender_trusted_risky_request", label, why, contribution: null, severity: "High", evidence: ev });
+        } else if (brandOfDomain(prof.domain)) {
+          effect = "brand";                       // handled by the brand step below
         } else if (allLinksOfficial) {
           effect = "lower"; rate = INF.trusted_sender_discount;
           risk = risk * (1 - INF.trusted_sender_discount);
@@ -732,6 +780,29 @@
       let category = null;
       if (CAT) {
         const cat = classifyCategory(mf.text, prof, urlReports.map(r => r.parts.registered_domain), hint);
+        // ---- 3a. brand registry (v2.5): proof of sender, not looks
+        const brand = prof ? brandOfDomain(prof.domain) : "";
+        const claimed = prof ? brandClaimed(prof.display_name) : "";
+        let brandEffect = "none";
+        const beforeBrand = risk;
+        if (brand && effect === "brand") {
+          const riskyBrand = BR.risky_flags.some(n => (mf.feats[n] || 0) > 0) || cat.callback;
+          const linksOk = urlReports.some(r => brandOfDomain(r.parts.registered_domain) === brand) &&
+            urlReports.every(r => linkBelongs(r.parts.registered_domain, brand));
+          if (linksOk && !riskyBrand) {
+            brandEffect = "lower";
+            risk = risk * (1 - BR.discount);
+            good.unshift("Sent from " + BR.names[brand] + "'s real domain, and every link goes back to " + BR.names[brand]);
+          } else brandEffect = !linksOk ? "links_elsewhere" : "risky_request";
+        } else if (claimed && prof && prof.domain && !hits.length && brandOfDomain(prof.domain) !== claimed &&
+                   C.trusted_campus_domains.indexOf(prof.domain) === -1) {
+          brandEffect = "pretend";
+          risk = risk + BR.pull * (1 - risk);
+          const why = flagMeta("brand_pretend")[1];
+          senderFlags.push({ flag: "brand_pretend", label: "Pretends to be " + BR.names[claimed], why, contribution: null, severity: "High",
+            evidence: [prof.address, "not a " + BR.names[claimed] + " domain"] });
+        }
+        if (brandEffect === "lower" || brandEffect === "pretend") rulesApplied.push({ rule: brandEffect === "lower" ? "Brand's real domain" : "Pretends to be a brand", from: beforeBrand, to: risk });
         const danger = CAT.danger_flags.some(n => (mf.feats[n] || 0) > 0) || hits.length > 0 || cat.callback ||
           mf.structs.some(s => s.ip_host || s.lookalike || s.punycode);
         let catEffect = "none", catRate = 0;
@@ -749,13 +820,14 @@
               senderFlags.push({ flag: name, label, why, contribution: null, severity: name === "category_fake_social" ? "High" : "Medium", evidence: ev });
             }
           }
-        } else if (["promotions", "updates", "forums", "social"].indexOf(cat.category) !== -1 && cat.consistent && !danger && effect !== "lower") {
+        } else if (["promotions", "updates", "forums", "social"].indexOf(cat.category) !== -1 && cat.consistent && !danger && effect !== "lower" && brandEffect === "none") {
           catEffect = "lower"; catRate = CAT.discount;
           risk = risk * (1 - CAT.discount);
           good.unshift(cat.label + " email whose links all go back to the sender");
         }
         if (catEffect !== "none") rulesApplied.push({ rule: "Email type: " + cat.label, from: before, to: risk });
-        category = { id: cat.category, label: cat.label, signals: cat.signals, effect: catEffect, rate: catRate, consistent: cat.consistent };
+        category = { id: cat.category, label: cat.label, signals: cat.signals, effect: catEffect, rate: catRate, consistent: cat.consistent,
+          brand: brand || claimed, brand_effect: brandEffect };
       }
       const lvl = level(risk);
       if (lvl === "low") {   // v2.3: the general wording flag only explains a warning

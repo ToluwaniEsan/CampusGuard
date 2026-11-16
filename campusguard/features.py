@@ -10,14 +10,17 @@ the browser engine (campusguard-engine.js).
 """
 from __future__ import annotations
 
+import json
 import ipaddress
 import math
 import re
 from collections import Counter
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .preprocess import RX, _compile, fold_text, normalise_raw
 from .psl import split_host
+from .brands import BRAND_DOMAIN
 
 # --------------------------------------------------------------------------------------
 # Campus configuration (edit per institution)
@@ -209,9 +212,12 @@ OTHER_META = {
 SENDER_RULE_META = {
     "sender_lookalike": ("Sender address imitates a trusted domain", "The From address looks official but isn't (e.g. @aamu-support.com)."),
     "sender_display_mismatch": ("Sender name doesn't match their address", "It says it's from the school or a brand, but the address belongs to someone else."),
+    "sender_hidden_chars": ("Sender's name hides look-alike letters", "The name uses invisible characters or swaps in letters from another alphabet so it looks like a brand but slips past filters."),
+    "sender_random_domain": ("Sender's domain looks made up", "The sending address uses a throwaway domain (random letters or no real ending). Bulk scam mail rotates through domains like this."),
     "sender_freemail": ("Official-sounding sender using a personal mailbox", "Offices and companies don't send official notices from Gmail/Yahoo."),
     "sender_trusted_risky_request": ("Official address, but a risky request", "Real offices never ask for passwords, codes or payments by message. A hacked account can send from a real address."),
     "category_notice_personal_mailbox": ("Account or delivery notice from a personal mailbox", "Companies send delivery and account notices from their own domain, not from Gmail, Yahoo or Outlook addresses."),
+    "brand_pretend": ("Pretends to be a well-known brand", "The sender's name says it's a well-known company, but the address isn't one of that company's real domains."),
     "category_fake_social": ("Looks like a social notification, but isn't from that site", "It reads like a notification from a social site, but the sender's address belongs to someone else."),
 }
 ENGINEERED_NAMES = TEXT_FLAG_NAMES + URL_FLAG_NAMES + ["sender_freemail_official", "shouting", "n_urls"]
@@ -357,7 +363,7 @@ def lookalike_of(sld: str, sub: str, registered: str) -> str:
     """Return the trusted name being imitated, or ''. v2.3: stricter, so real sites that merely
     contain a brand-like word (techtarget.com, livejournal.com, google.co.uk) are no longer flagged."""
     trusted = TRUSTED_CAMPUS_DOMAINS + list(TRUSTED_BRANDS)
-    if not registered or registered in trusted:
+    if not registered or registered in trusted or registered in BRAND_DOMAIN:   # v2.5: a brand's real domain is never a fake
         return ""
     tld = registered.rsplit(".", 1)[-1]
     risky_host = (tld in SUSPICIOUS_TLDS or registered in FREE_HOSTS or "-" in sld
@@ -617,6 +623,37 @@ OFFICIAL_DISPLAY_WORDS = ["office", "aid", "help desk", "helpdesk", "it ", "serv
                           "department", "registrar", "bursar", "payroll", "security", "university", "team"]
 
 
+# v2.5: letter-pair log-frequencies (from the model's own English vocabulary) to spot machine-made
+# sender domains like "qpucpdgbxmnyzbq.com". Real brand names stay well above the cut-off.
+LETTER_BIGRAMS = json.loads((Path(__file__).parent / "letter_bigrams.json").read_text())
+RANDOM_DOMAIN_MIN_LEN = 13
+RANDOM_DOMAIN_CUTOFF = -3.0
+
+
+def letter_plausibility(word: str) -> float:
+    w = "".join(c for c in word.lower() if "a" <= c <= "z")
+    if len(w) < 2:
+        return 0.0
+    return sum(LETTER_BIGRAMS[a + b] for a, b in zip(w, w[1:])) / (len(w) - 1)
+
+
+def random_domain(sld: str, suffix: str) -> str:
+    """'no_suffix' when the address has no real domain ending, 'random' when the name is machine-made, else ''."""
+    if not suffix:
+        return "no_suffix"
+    if len(sld) >= RANDOM_DOMAIN_MIN_LEN and re.fullmatch(r"[a-z]+", sld) and letter_plausibility(sld) <= RANDOM_DOMAIN_CUTOFF:
+        return "random"
+    return ""
+
+
+# v2.5: a sender name that hides characters (zero-width, invisible tags) or mixes alphabets inside one
+# word ("Сoinbase" with a Cyrillic С) is built to dodge filters; real senders never do this.
+HIDDEN_CHARS_RX = re.compile("[\u200b-\u200f\u2060\ufeff\U000E0000-\U000E01EF]")
+MIXED_SCRIPT_RX = re.compile("(?:[a-zA-Z][\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u03ff\u0400-\u04ff][a-zA-Z])")
+# an address with no real domain ending ("ab12@QX81ZZ" or "x@host.😞") that the normal email pattern skips
+LOOSE_ADDR_RX = re.compile(r"<\s*([^\s<>@]+@[^\s<>@]+?)\s*>")
+
+
 def sender_profile(sender: str | None):
     """Everything the From-line rules look at, so the UI can show its working."""
     if not sender or not sender.strip():
@@ -627,7 +664,15 @@ def sender_profile(sender: str | None):
     prof = {"raw": sender.strip(), "display_name": display_raw, "address": "", "local": "", "host": "",
             "subdomain": "", "domain": "", "freemail": False, "official": False, "lookalike": "",
             "claims": [], "official_words": [], "hits": []}
+    hidden = bool(HIDDEN_CHARS_RX.search(display_raw) or MIXED_SCRIPT_RX.search(display_raw))
     if not m:
+        lm = LOOSE_ADDR_RX.search(sender)
+        if lm:
+            addr = lm.group(1).lower()
+            prof.update({"address": addr, "local": addr.split("@")[0], "host": addr.split("@")[-1], "domain": addr.split("@")[-1],
+                         "hits": [("sender_random_domain", addr, "has no real domain ending")]})
+        if hidden:
+            prof["hits"] = prof["hits"] + [("sender_hidden_chars", prof["address"] or display_raw, "hidden or mixed-alphabet letters in the name")]
         return prof
     addr = m.group(0).lower()
     local_raw, dom = addr.split("@")[0], addr.split("@")[-1]
@@ -643,7 +688,7 @@ def sender_profile(sender: str | None):
         if w.strip() not in words:
             words.append(w.strip())
     freemail = registered in FREE_MAIL
-    trusted = registered in TRUSTED_CAMPUS_DOMAINS or registered in TRUSTED_BRANDS
+    trusted = registered in TRUSTED_CAMPUS_DOMAINS or registered in TRUSTED_BRANDS or registered in BRAND_DOMAIN
     hits = []
     if look:
         hits.append(("sender_lookalike", addr, look))
@@ -651,6 +696,11 @@ def sender_profile(sender: str | None):
         hits.append(("sender_display_mismatch", addr, display))
     if freemail and (claims_brand or words):
         hits.append(("sender_freemail", addr, display))
+    rnd = "" if trusted or look else random_domain(sld, suffix)
+    if rnd:
+        hits.append(("sender_random_domain", addr, "has no real domain ending" if rnd == "no_suffix" else "domain name looks machine-made"))
+    if hidden:
+        hits.append(("sender_hidden_chars", addr, "hidden or mixed-alphabet letters in the name"))
     prof.update({"address": addr, "local": local_raw, "host": dom, "subdomain": sub, "domain": registered,
                  "freemail": freemail, "official": trusted and not freemail, "lookalike": look,
                  "claims": (["AAMU"] if claims_campus else []) + claims_brand, "official_words": words, "hits": hits})
