@@ -2,30 +2,30 @@
   "realmail_false_alarms": {
     "primary": {
       "n": 150,
-      "flagged": 41,
-      "rate": 0.2733
+      "flagged": 39,
+      "rate": 0.26
     },
     "promotions": {
       "n": 46,
-      "flagged": 7,
-      "rate": 0.1522
+      "flagged": 4,
+      "rate": 0.087
     },
     "social": {
       "n": 102,
-      "flagged": 11,
-      "rate": 0.1078
+      "flagged": 6,
+      "rate": 0.0588
     },
     "updates": {
       "n": 150,
-      "flagged": 38,
-      "rate": 0.2533
+      "flagged": 35,
+      "rate": 0.2333
     }
   },
   "realmail_type_match": {
-    "primary": 0.207,
-    "promotions": 0.783,
+    "primary": 0.16,
+    "promotions": 0.587,
     "social": 0.99,
-    "updates": 0.107
+    "updates": 0.38
   },
   "modern_phishing": {
     "n": 875,
@@ -34,7 +34,7 @@
     "split": "English, dated 2026-07-01 or later"
   },
   "held_out": {
-    "recall": 0.9756,
+    "recall": 0.9743,
     "false_alarm_rate": 0.0095
   },
   "unseen_legit": {

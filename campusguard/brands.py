@@ -213,7 +213,7 @@ SENDING_SERVICES = [
     "sailthru.com", "braze.com", "brazeplatform.com", "iterable.com", "emarsys.net", "salesforce.com", "pardot.com",
     "safelinks.protection.outlook.com", "urldefense.com", "urldefense.proofpoint.com", "mimecastprotect.com",
     "doubleclick.net", "app.link", "branch.io", "page.link", "smart.link", "cloudfront.net", "akamaihd.net",
-    "googleapis.com", "litmus.com", "liveclicker.net", "movable-ink-7158.com", "movableink.com", "attentivemobile.com",
+    "googleapis.com", "sng.link", "onelink.me", "adj.st", "litmus.com", "liveclicker.net", "movable-ink-7158.com", "movableink.com", "attentivemobile.com",
 ]
 
 BRAND_DOMAIN = {d: k for k, (_, ds, _) in BRANDS.items() for d in ds}
@@ -241,6 +241,11 @@ for _k, (_name, _ds, _t) in BRANDS.items():
         BRAND_CLAIM_RX[_k] = re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(n) for n in _names) + r")(?![a-z0-9])", re.I)
 
 
+# Companies that link to each other's sites in ordinary mail (an Instagram notice linking to Facebook).
+BRAND_FAMILIES = [["facebook", "instagram", "whatsapp", "threads"], ["google", "youtube"], ["microsoft", "linkedin"]]
+BRAND_FAMILY = {b: fam[0] for fam in BRAND_FAMILIES for b in fam}
+
+
 def brand_of_domain(registered: str) -> str:
     """The brand whose real domain this is, or ''."""
     return BRAND_DOMAIN.get((registered or "").lower(), "")
@@ -263,4 +268,5 @@ def link_belongs(link_domain: str, brand: str) -> bool:
         return True
     if link_domain in SENDING_SERVICES:
         return True
-    return BRAND_DOMAIN.get(link_domain) == brand
+    owner = BRAND_DOMAIN.get(link_domain)
+    return owner == brand or (owner is not None and BRAND_FAMILY.get(owner, owner) == BRAND_FAMILY.get(brand, brand))

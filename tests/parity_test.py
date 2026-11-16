@@ -54,6 +54,9 @@ inputs += [{"text": t, "sender": s} for t, s in [
     ("Your account security settings changed. Review now https://secure-review.com/x", "C\u200boi\u200bnb\u200base Security Teams <cj@durhamregionjunk.com>"),
     ("Your account security settings changed.", "Kraken\U000E0139 Account Team <dj@moepisa.com.mx>"),
     ("AARP membership brings more to everyday life", "AARP Benefits Offer <no-reply@DIHJOVp.\U0001F61E\U0001F61E>"),
+    ("Jay shared a post: read it at https://www.facebook.com/x and https://www.instagram.com/p/y and https://auburn.edu/news", "Facebook <notification@facebookmail.com>"),
+    ("Your trip receipt https://www.uber.com/r and https://uber.sng.link/x", "Uber Receipts <noreply@uber.com>"),
+    ("Your subscription will be cancelled unless you renew https://www.nytimes.com/renew", "The New York Times <nytimes@e.nytimes.com>"),
     ("Privet, see you soon", "\u0418\u0432\u0430\u043d <ivan@mail.ru>")]]
 tmp = ROOT / "tests" / "_in.jsonl"; out = ROOT / "tests" / "_out.jsonl"
 tmp.write_text("\n".join(json.dumps(x) for x in inputs))

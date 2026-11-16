@@ -14,7 +14,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from .brands import brand_of_domain, brand_claimed, link_belongs, BRAND_NAMES
+from .brands import brand_of_domain, brand_claimed, link_belongs, BRAND_NAMES, BRAND_TYPE
 from .category import classify as classify_category, CATEGORY_DISCOUNT, CATEGORY_PULL, DANGER_FLAGS
 from .features import (ENGINEERED_NAMES, FREE_MAIL, TRUSTED_BRANDS, TRUSTED_CAMPUS_DOMAINS, URL_MODEL_FEATURES,
                        URL_MODEL_LABELS, flag_meta, lookalike_of, message_features, sender_profile, url_struct)
@@ -50,7 +50,9 @@ REQUEST_FLOOR_FLAGS = ["asks_for_secrets", "gift_card_request"]
 # v2.5 brand registry: a brand's real domain with every link back to that brand
 BRAND_DISCOUNT = 0.6
 BRAND_PULL = 0.30
-BRAND_RISKY_FLAGS = ["asks_for_secrets", "upfront_payment", "gift_card_request", "sensitive_info", "threat"]
+BRAND_RISKY_FLAGS = ["asks_for_secrets", "upfront_payment", "gift_card_request", "sensitive_info"]
+# social sites carry links people posted; those may point anywhere, as long as none looks dangerous
+BRAND_OPEN_LINK_TYPES = ["social"]
 # --- From line: the content leads, the sender only nudges (v2.2) -----------------------
 # A suspicious sender closes at most this share of the gap between the content score and 100%.
 SENDER_PULL = {"sender_lookalike": 0.30, "sender_display_mismatch": 0.20, "sender_freemail": 0.20, "sender_random_domain": 0.20, "sender_hidden_chars": 0.30}
@@ -304,7 +306,8 @@ class CampusGuard:
             risky_brand = any(feats.get(n, 0) > 0 for n in BRAND_RISKY_FLAGS) or cat["callback"]
             # positive proof: at least one link to the brand itself, and none anywhere else
             links_ok = (any(brand_of_domain(r["parts"]["registered_domain"]) == brand for r in url_reports)
-                        and all(link_belongs(r["parts"]["registered_domain"], brand) for r in url_reports))
+                        and all(link_belongs(r["parts"]["registered_domain"], brand)
+                                or (BRAND_TYPE.get(brand) in BRAND_OPEN_LINK_TYPES and not r["risky"]) for r in url_reports))
             if links_ok and not risky_brand:
                 brand_effect = "lower"
                 risk = risk * (1.0 - BRAND_DISCOUNT)

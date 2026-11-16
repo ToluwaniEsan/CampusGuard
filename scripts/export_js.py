@@ -108,6 +108,7 @@ def main():
         "brands": {
             "domain": BR.BRAND_DOMAIN, "names": BR.BRAND_NAMES, "sending_services": BR.SENDING_SERVICES,
             "claim_rx": {k: v.pattern for k, v in BR.BRAND_CLAIM_RX.items()},
+            "family": BR.BRAND_FAMILY, "types": BR.BRAND_TYPE, "open_link_types": PR.BRAND_OPEN_LINK_TYPES,
             "discount": PR.BRAND_DISCOUNT, "pull": PR.BRAND_PULL, "risky_flags": PR.BRAND_RISKY_FLAGS,
         },
         "psl": json.loads((ROOT / "campusguard" / "psl_rules.json").read_text()),

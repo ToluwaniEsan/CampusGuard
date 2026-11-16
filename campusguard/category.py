@@ -32,7 +32,8 @@ CUES = {
                    r"|(e-?mail|mail) client (does not|doesn't|is unable to) (support|display|read)|add [^\s]+@[^\s]+ to your (address book|safe sender)"
                    r"|to ensure (that )?you receive (future|our) e-?mails|no longer wish to receive",
     "promo": r"\b\d{1,2} ?% off\b|\bsale\b|\bshop (now|our)\b|\bfree shipping\b|\bpromo(tion)? code\b|\bcoupon\b|\bdeals?\b|\bclearance\b"
-             r"|\bsweepstakes\b|\bnewsletter\b|\bsave (up to|big|\d)|\blimited[- ]time offer\b|\bnew arrivals?\b|\bbest sellers?\b|\bspecial offer\b",
+             r"|\bsweepstakes\b|\bnewsletter\b|\$\d+ off\b|\bdiscounts?\b|\bsavings\b|\blast chance\b|\bends (tonight|today|soon|sunday|midnight)\b"
+             r"|\bflash (sale|deal)\b|\bbogo\b|\bbuy (one|1|2|now)\b|\bfree gift\b|\bexclusive (offer|deal|access)\b|\bshop\b|\bdon'?t miss( out)?\b|\bsave (up to|big|\d)|\blimited[- ]time offer\b|\bnew arrivals?\b|\bbest sellers?\b|\bspecial offer\b",
     "update": r"\breceipt\b|\byou (have )?paid\b|\bpayment details\b|\border (number|no\.?|#|confirmation|status|details)\b|\border #?\w*\d|\binvoice\b|\btracking (number|#)\b"
               r"|\b(has|have) (been )?shipped\b|\bout for delivery\b|\bdelivered\b|\brenewal (notice|reminder)\b|\bauto(matically)?[- ]renew"
               r"|\bstatement (is )?(ready|available)\b|\bpayment (received|confirmation|confirmed)\b|\bthank you for (your )?(order|purchase|payment)\b"
@@ -95,10 +96,13 @@ def classify(text: str, prof: dict | None, link_domains: list[str], hint: str | 
         cat = "social"; signals.append("notification wording")
     elif hits["forum"] and not hits["promo"]:
         cat = "forums"; signals.append("mailing-list or reply thread")
-    elif hits["bulk_footer"] and (hits["promo"] or not hits["update"]):
-        cat = "promotions"; signals.append("unsubscribe or view-in-browser footer")
     elif hits["promo"] and not hits["update"]:
         cat = "promotions"; signals.append("sale or offer wording")
+    elif hits["bulk_footer"] and hits["promo"]:
+        cat = "promotions"; signals.append("sale wording with an unsubscribe footer")
+    elif hits["bulk_footer"] and not hits["update"]:
+        # v2.5: a mailing-list footer without sale wording is a newsletter or service notice (Gmail's Updates)
+        cat = "updates"; signals.append("newsletter or service notice with an unsubscribe footer")
     elif hits["update"] or hits["notice"]:
         cat = "updates"; signals.append("receipt, delivery or account-notice wording")
     elif prof and prof.get("official"):

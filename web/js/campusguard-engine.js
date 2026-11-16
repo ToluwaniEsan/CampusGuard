@@ -87,7 +87,12 @@
       for (const [k, rx] of BR_CLAIM) if (rx.test(name)) return k;
       return "";
     }
-    const linkBelongs = (d, brand) => !d || BR.sending_services.indexOf(d) !== -1 || brandOfDomain(d) === brand;
+    const fam = b => (BR.family && BR.family[b]) || b;
+    function linkBelongs(d, brand) {
+      if (!d || BR.sending_services.indexOf(d) !== -1) return true;
+      const owner = brandOfDomain(d);
+      return owner === brand || (owner !== "" && fam(owner) === fam(brand));
+    }
     const SHOUT = /\b[A-Z]{4,}(?:\s+[A-Z]{2,})+\b|!{2,}/g;
     const DISPLAY = /^\s*"?([^"<]*?)"?\s*</;
     const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
@@ -788,7 +793,8 @@
         if (brand && effect === "brand") {
           const riskyBrand = BR.risky_flags.some(n => (mf.feats[n] || 0) > 0) || cat.callback;
           const linksOk = urlReports.some(r => brandOfDomain(r.parts.registered_domain) === brand) &&
-            urlReports.every(r => linkBelongs(r.parts.registered_domain, brand));
+            urlReports.every(r => linkBelongs(r.parts.registered_domain, brand) ||
+              ((BR.open_link_types || []).indexOf((BR.types || {})[brand]) !== -1 && !r.risky));
           if (linksOk && !riskyBrand) {
             brandEffect = "lower";
             risk = risk * (1 - BR.discount);
@@ -880,8 +886,10 @@
       if (platform) { cat = "social"; signals.push("sent by " + dom); }
       else if (hits.social && !hits.bulk_footer && !hits.promo) { cat = "social"; signals.push("notification wording"); }
       else if (hits.forum && !hits.promo) { cat = "forums"; signals.push("mailing-list or reply thread"); }
-      else if (hits.bulk_footer && (hits.promo || !hits.update)) { cat = "promotions"; signals.push("unsubscribe or view-in-browser footer"); }
       else if (hits.promo && !hits.update) { cat = "promotions"; signals.push("sale or offer wording"); }
+      else if (hits.bulk_footer && hits.promo) { cat = "promotions"; signals.push("sale wording with an unsubscribe footer"); }
+      // v2.5: a mailing-list footer without sale wording is a newsletter or service notice (Gmail's Updates)
+      else if (hits.bulk_footer && !hits.update) { cat = "updates"; signals.push("newsletter or service notice with an unsubscribe footer"); }
       else if (hits.update || hits.notice) { cat = "updates"; signals.push("receipt, delivery or account-notice wording"); }
       else if (prof && prof.official) { cat = "school_work"; signals.push("official domain (" + dom + ")"); }
       else cat = "personal";
