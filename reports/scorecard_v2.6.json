@@ -2,8 +2,8 @@
   "realmail_false_alarms": {
     "primary": {
       "n": 150,
-      "flagged": 38,
-      "rate": 0.2533
+      "flagged": 37,
+      "rate": 0.2467
     },
     "promotions": {
       "n": 46,
@@ -17,8 +17,8 @@
     },
     "updates": {
       "n": 150,
-      "flagged": 34,
-      "rate": 0.2267
+      "flagged": 33,
+      "rate": 0.22
     }
   },
   "realmail_type_match": {
@@ -39,8 +39,8 @@
   },
   "unseen_legit": {
     "spamassassin_ham": 0.015,
-    "enron_ham": 0.005,
-    "ceas_ham": 0.022,
+    "enron_ham": 0.004,
+    "ceas_ham": 0.016,
     "ling_ham": 0.002,
     "sms_ham": 0.011
   },

@@ -74,6 +74,7 @@ def main():
         "negated_flags": F.NEGATED_FLAGS,
         "negation_src": F.NEGATION_SRC,
         "url_wrappers": P.WRAPPER_SRCS,
+        "footer": {"cue": F.FOOTER_CUE_SRC, "min_pos": F.FOOTER_MIN_POS},
         "awareness": {"cue": F.AWARE_CUE_SRC, "act": F.AWARE_ACT_SRC, "act_words": F.AWARE_ACT_WORDS_SRC,
                       "imperative": F.AWARE_IMPERATIVE_SRC, "flags": F.AWARE_FLAGS,
                       "discount": PR.AWARENESS_DISCOUNT, "min_passages": PR.AWARENESS_MIN_PASSAGES},

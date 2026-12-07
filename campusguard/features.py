@@ -165,7 +165,7 @@ TEXT_FLAGS = [
         r"\bhello (user|customer|dear)\b", r"\bdear [a-z0-9._-]+@", r"\battention ?:"]),
     ("secrecy", "Asks you to keep it secret or reply privately",
      "Legit offices do not ask for secrecy or replies to personal accounts.", [
-        r"\b(confidential|strictly private|keep (this|it) (secret|private|between))\b",
+        r"\b(strictly confidential|strictly private|(keep|treat) (this|it|our \w+|the \w+) (as )?(confidential|secret|private|between)|between (you and me|us two|the two of us))\b",  # v2.6: a request for secrecy, not the word alone
         r"\b(reply|respond|send|contact) (to|via|on|me on) (my|this|the) (personal|private|alternative|other) (email|address|number)\b",
         r"\balternative email\b", r"\bpersonal email\b", r"\btext me\b|\bwhatsapp\b|\btelegram\b|\bsignal app\b"]),
     ("gift_card_request", "Asks you to buy gift cards or send card codes",
@@ -437,6 +437,8 @@ def url_struct(url: str) -> dict:
         "suspicious_tld": int(tld in SUSPICIOUS_TLDS),
         "common_tld": int(tld in ("com", "org", "net", "edu", "gov")),
         "at_symbol": int("@" in rest),
+        # v2.6: '@' only redirects when it sits before the host (paypal.com@evil.com); in a path it is harmless
+        "at_authority": int("@" in re.split(r"[/?#]", rest, 1)[0]),
         "double_slash": int("//" in rest[1:]),
         "hyphen_host": host.count("-"),
         "digits_host": 0 if ip else sum(ch.isdigit() for ch in host),
@@ -467,6 +469,9 @@ def url_struct(url: str) -> dict:
         "n_params": (query.count("&") + 1) if query else 0,
         "path_hyphens": path.count("-"),
         "free_host": int(any(host == f or host.endswith("." + f) for f in FREE_HOSTS)),
+        # v2.6: a sign-in or verify page on a throwaway address (risky ending or free web host)
+        "throwaway_login": int((tld in SUSPICIOUS_TLDS or any(host == f or host.endswith("." + f) for f in FREE_HOSTS))
+                               and sum(w in lower_rest for w in SENSITIVE_URL_WORDS) >= 1),
     }
 
 
@@ -551,6 +556,53 @@ def asks_reader(text: str) -> bool:
     return any(AWARE_IMPERATIVE_RX.search(x) for x in re.split(r"[.!?\n]", text))
 
 
+# v2.6: read words in context. A legal footer ("CONFIDENTIALITY NOTICE: this email is confidential... if
+# you are not the intended recipient, notify the sender immediately") is standard boilerplate, not the
+# sender asking you to keep a secret or hurry. Words inside a link or an email address are part of an
+# address, not something the message says. Neither counts as a warning sign.
+FOOTER_CUE_SRC = (r"\b(?:confidentiality notice|legal disclaimer|e-?mail disclaimer|privileged (?:and|&) confidential"
+                  r"|this (?:e-?mail|message|communication|transmission)(?: message)?,?(?: (?:including|and|together with)"
+                  r" any (?:attachments?|files?)(?: transmitted with it)?,?)? (?:is|are|may be|may contain|contains?) "
+                  r"(?:confidential|privileged|intended|proprietary)"
+                  r"|intended (?:solely |only )?for the (?:sole )?(?:use of the )?(?:individual|person|recipient|addressee|entity)"
+                  r"|if you are not the intended recipient|(?:received|receive) this (?:e-?mail|message|communication) in error"
+                  r"|any unauthori[sz]ed (?:review|use|disclosure|distribution))\b")
+FOOTER_CUE_RX = _compile(FOOTER_CUE_SRC, "i")
+FOOTER_MIN_POS = 0.3      # a footer sits in the last 70% of the message, never at its top
+
+
+def footer_zones(text: str) -> list:
+    """From the line where a legal footer starts to the end of its paragraph."""
+    zones = []
+    for m in FOOTER_CUE_RX.finditer(text):
+        # the footer starts at the sentence holding the cue, and must sit in the later part of the message
+        a = max(text.rfind("\n", 0, m.start()), text.rfind(". ", 0, m.start()) + 1, text.rfind("! ", 0, m.start()) + 1,
+                text.rfind("? ", 0, m.start()) + 1) + 1
+        if a < FOOTER_MIN_POS * len(text):
+            continue
+        if zones and a < zones[-1][1]:
+            continue
+        e = re.search(r"\n[ \t]*\n", text[m.end():])
+        b = m.end() + e.start() if e else len(text)
+        zones.append((a, b))
+    return zones
+
+
+def address_spans(text: str) -> list:
+    """Links, and the name part of email addresses. The domain of an address stays readable, because
+    \"jane@ups.com\" in a signature does say the writer speaks for UPS; a link to outlook.office.com does not
+    say the email claims to be Outlook."""
+    return ([(m.start(), m.end()) for m in RX["url"].finditer(text) if not (m.start() > 0 and text[m.start() - 1] == "@")]
+            + [(m.start(), m.start() + m.group(0).find("@")) for m in RX["email"].finditer(text)])
+
+
+def blank_footers(text: str) -> str:
+    """The text the wording model reads: legal footers removed."""
+    for a, b in reversed(footer_zones(text)):
+        text = text[:a] + " " * (b - a) + text[b:]
+    return text
+
+
 def awareness_zones(text: str) -> list:
     """Character ranges of warning passages: a paragraph that mentions scams/fraud/phishing or tells the
     reader to be cautious, plus the paragraph after one that ends with a colon ("Be cautious if an employer:")."""
@@ -583,6 +635,7 @@ def find_text_flags(text: str) -> dict:
     out = {}
     folded = fold_text(text)      # same length: offsets point into `text`
     zones = awareness_zones(folded)
+    skip = footer_zones(folded) + address_spans(folded)      # v2.6: boilerplate and addresses say nothing
     for name in TEXT_FLAG_NAMES:
         spans = []
         for rx in TEXT_FLAG_RX[name]:
@@ -590,6 +643,8 @@ def find_text_flags(text: str) -> dict:
                 if m.end() == m.start():
                     continue
                 if name in NEGATED_FLAGS and NEGATION_RX.search(_sentence(folded, m.start())):
+                    continue
+                if any(a <= m.start() < b for a, b in skip) and not AWARE_ACT_WORDS_RX.search(_line(folded, m.start())):
                     continue
                 if (name in AWARE_FLAGS and any(a <= m.start() < b for a, b in zones)
                         and not AWARE_ACT_RX.search(_line(folded, m.start()))
@@ -646,7 +701,7 @@ def message_features(raw_text: str, sender: str | None = None, normalised: bool 
             url_ev["url_shortener"].append((s, e, u))
         if st["suspicious_tld"]:
             url_ev["url_suspicious_tld"].append((s, e, u))
-        if st["at_symbol"] or st["double_slash"]:
+        if st["at_authority"] or st["double_slash"]:
             url_ev["url_at_or_redirect"].append((s, e, u))
         if st["sensitive_words"] >= 1 and not (st["campus_domain"] or st["trusted_brand"]):
             url_ev["url_sensitive_words"].append((s, e, u))
@@ -659,7 +714,8 @@ def message_features(raw_text: str, sender: str | None = None, normalised: bool 
 
     letters = [c for c in text if c.isalpha() and c.isascii()]
     caps_ratio = (sum(c.isupper() for c in letters) / len(letters)) if letters else 0.0
-    shout = [(m.start(), m.end(), m.group(0)) for m in SHOUT_RX.finditer(text)]
+    fz = footer_zones(text)
+    shout = [(m.start(), m.end(), m.group(0)) for m in SHOUT_RX.finditer(text) if not any(a <= m.start() < b for a, b in fz)]
     shouting = min(1.0, max(0.0, (caps_ratio - 0.15) * 3)) + min(len(shout), 5) / 5
 
     feats = {n: min(len(tflags[n]), 5) for n in TEXT_FLAG_NAMES}

@@ -18,7 +18,7 @@ from .brands import brand_of_domain, brand_claimed, link_belongs, BRAND_NAMES, B
 from .category import classify as classify_category, CATEGORY_DISCOUNT, CATEGORY_PULL, DANGER_FLAGS
 from .features import (ENGINEERED_NAMES, FREE_MAIL, TRUSTED_BRANDS, TRUSTED_CAMPUS_DOMAINS, URL_MODEL_FEATURES,
                        URL_MODEL_LABELS, flag_meta, lookalike_of, message_features, sender_profile, url_struct,
-                       awareness_zones, asks_reader, gov_domain)
+                       awareness_zones, asks_reader, gov_domain, blank_footers)
 from .psl import split_host
 from .model import PLACEHOLDERS, TOKEN_RX, analyzer, char_analyzer, r7, tree_predict_explain
 from .preprocess import EMAIL_RE, URL_RE, clean_for_tfidf, fold_text, normalise_raw
@@ -250,7 +250,7 @@ class CampusGuard:
     # ------------------------------------------------------------------ message path
     def _analyze_message(self, content, sender, category_hint=None):
         norm = normalise_raw(content)
-        clean = clean_for_tfidf(norm, already_normalised=True)
+        clean = clean_for_tfidf(blank_footers(norm), already_normalised=True)
         text, feats, evidence, url_structs = message_features(norm, normalised=True)
         x = self._vector(clean, feats)
         p_msg, _ = self._message_score(x)
@@ -268,7 +268,7 @@ class CampusGuard:
         risk = p_msg if not url_reports else max(p_msg, 0.5 * p_msg + 0.5 * p_url)
 
         # ---- 1. content score (text model + links); dangerous link structure is content
-        if any(s["ip_host"] or s["lookalike"] or s["punycode"] for s in url_structs):
+        if any(s["ip_host"] or s["lookalike"] or s["punycode"] or s["throwaway_login"] for s in url_structs):
             risk = max(risk, STRUCT_FLOOR)
         if any(feats.get(n, 0) > 0 for n in REQUEST_FLOOR_FLAGS):
             risk = max(risk, REQUEST_FLOOR)
@@ -353,7 +353,7 @@ class CampusGuard:
             sender_flags.append({"flag": "brand_pretend", "label": f"Pretends to be {BRAND_NAMES[claimed]}", "why": why,
                                  "contribution": None, "severity": "High", "evidence": [prof["address"], f"not a {BRAND_NAMES[claimed]} domain"]})
         danger = (any(feats.get(n, 0) > 0 for n in DANGER_FLAGS) or bool(hits) or cat["callback"]
-                  or any(s["ip_host"] or s["lookalike"] or s["punycode"] for s in url_structs))
+                  or any(s["ip_host"] or s["lookalike"] or s["punycode"] or s["throwaway_login"] for s in url_structs))
         cat_effect, cat_rate = "none", 0.0
         for name, on in (("category_fake_social", cat["fake_social"]), ("category_notice_personal_mailbox", cat["notice_personal"])):
             if on and CATEGORY_PULL[name] > cat_rate:
@@ -523,20 +523,22 @@ class CampusGuard:
         hard = [("ip_host", "Uses a raw IP address instead of a name"),
                 ("lookalike", "Domain imitates a trusted name"),
                 ("punycode", "Uses look-alike foreign characters (punycode)"),
-                ("at_symbol", "Contains '@', which can redirect the link"),
+                ("at_authority", "Contains '@', which can redirect the link"),
                 ("shortener", "Shortened link hides the destination")]
         for k, lab in reversed(hard):
             if st[k]:
                 if lab in reasons:
                     reasons.remove(lab)
                 reasons.insert(0, lab)
+        if not st["at_authority"] and "Contains '@', which can redirect the link" in reasons:
+            reasons.remove("Contains '@', which can redirect the link")
         if st["lookalike"]:
             reasons[reasons.index("Domain imitates a trusted name")] = f"Domain imitates {st['lookalike_target']}"
         if st["ip_host"] or st["lookalike"] or st["punycode"]:
             p = max(p, 0.85)
-        if st["campus_domain"] and st["n_subdomains"] <= 2 and not st["at_symbol"]:
+        if st["campus_domain"] and st["n_subdomains"] <= 2 and not st["at_authority"]:
             p, reasons = min(p, 0.1), ["Official campus domain"]
-        elif st["trusted_brand"] and not st["at_symbol"] and st["n_subdomains"] <= 3:
+        elif st["trusted_brand"] and not st["at_authority"] and st["n_subdomains"] <= 3:
             p, reasons = min(p, 0.2), ["Known trusted domain"]
         return {"url": url, "domain": st["registered_domain"], "risk_score": round(p, 4),
                 "risky": p >= self.url_threshold, "reasons": reasons[:5],

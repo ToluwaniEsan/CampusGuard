@@ -323,6 +323,7 @@
         suspicious_tld: C.suspicious_tlds.indexOf(tld) !== -1 ? 1 : 0,
         common_tld: ["com", "org", "net", "edu", "gov"].indexOf(tld) !== -1 ? 1 : 0,
         at_symbol: rest.indexOf("@") !== -1 ? 1 : 0,
+        at_authority: rest.split(/[/?#]/)[0].indexOf("@") !== -1 ? 1 : 0,
         double_slash: rest.slice(1).indexOf("//") !== -1 ? 1 : 0,
         hyphen_host: count(host, "-"), digits_host: ip ? 0 : hostDigits,
         digit_ratio: digits / Math.max(rest.length, 1),
@@ -345,6 +346,8 @@
         n_params: query ? count(query, "&") + 1 : 0,
         path_hyphens: count(path, "-"),
         free_host: freeHosts.some(f => host === f || host.endsWith("." + f)) ? 1 : 0,
+        throwaway_login: ((C.suspicious_tlds.indexOf(tld) !== -1 || freeHosts.some(f => host === f || host.endsWith("." + f))) &&
+          C.sensitive_url_words.some(w => lowerRest.indexOf(w) !== -1)) ? 1 : 0,
       };
     }
 
@@ -374,6 +377,31 @@
       return zones;
     }
     function lineAt(text, i) { const a = (i > 0 ? text.lastIndexOf("\n", i - 1) : -1) + 1; const b = text.indexOf("\n", i); return text.slice(a, b !== -1 ? b : text.length); }
+    // v2.6: legal footers and words inside addresses (mirrors features.footer_zones / address_spans)
+    const FT = M.footer || null, FT_CUE = FT ? rx(FT.cue, "i") : null;
+    function footerZones(text) {
+      const zones = [];
+      if (!FT) return zones;
+      FT_CUE.lastIndex = 0; let m;
+      while ((m = FT_CUE.exec(text)) !== null) {
+        if (m[0].length === 0) { FT_CUE.lastIndex++; continue; }
+        const before = text.slice(0, m.index);
+        const a = Math.max(before.lastIndexOf("\n"), before.lastIndexOf(". ") + 1, before.lastIndexOf("! ") + 1, before.lastIndexOf("? ") + 1) + 1;
+        if (a < FT.min_pos * text.length) continue;
+        if (zones.length && a < zones[zones.length - 1][1]) continue;
+        const end = m.index + m[0].length;
+        const e = /\n[ \t]*\n/.exec(text.slice(end));
+        zones.push([a, e ? end + e.index : text.length]);
+      }
+      return zones;
+    }
+    function addressSpans(text) {
+      return finditer(P.url, text).filter(m => !(m.index > 0 && text[m.index - 1] === "@")).map(m => [m.index, m.index + m[0].length]).concat(finditer(P.email, text).map(m => [m.index, m.index + m[0].indexOf("@")]));
+    }
+    function blankFooters(text) {
+      for (const [a, b] of footerZones(text).reverse()) text = text.slice(0, a) + " ".repeat(b - a) + text.slice(b);
+      return text;
+    }
     function asksReader(text) {
       if (AW_ACT_WORDS.test(text)) return true;
       return text.split(/[.!?\n]/).some(x => AW_IMP.test(x));
@@ -382,12 +410,14 @@
       const out = {};
       const folded = foldText(text);   // same length: offsets point into text
       const zones = AW ? awarenessZones(folded) : [];
+      const skip = footerZones(folded).concat(addressSpans(folded));
       for (const f of TEXT_FLAGS) {
         let spans = [];
         for (const re of f.res) {
           for (const m of finditer(re, folded)) {
             if (m[0].length === 0) continue;
             if (M.negated_flags.indexOf(f.name) !== -1 && NEG.test(sentence(folded, m.index))) continue;
+            if (skip.some(([a, b]) => a <= m.index && m.index < b) && !AW_ACT_WORDS.test(lineAt(folded, m.index))) continue;
             if (AW && AW.flags.indexOf(f.name) !== -1 && zones.some(([a, b]) => a <= m.index && m.index < b) &&
                 !AW_ACT.test(lineAt(folded, m.index)) && !AW_IMP.test(sentence(folded, m.index))) continue;
             spans.push([m.index, m.index + m[0].length, text.slice(m.index, m.index + m[0].length)]);
@@ -424,7 +454,7 @@
         if (st.n_subdomains >= 3) urlEv.url_many_subdomains.push(sp);
         if (st.shortener) urlEv.url_shortener.push(sp);
         if (st.suspicious_tld) urlEv.url_suspicious_tld.push(sp);
-        if (st.at_symbol || st.double_slash) urlEv.url_at_or_redirect.push(sp);
+        if (st.at_authority || st.double_slash) urlEv.url_at_or_redirect.push(sp);
         if (st.sensitive_words >= 1 && !(st.campus_domain || st.trusted_brand)) urlEv.url_sensitive_words.push(sp);
         if (mentionsCampus(lower) && !(st.campus_domain || st.trusted_brand)) urlEv.url_non_campus_official.push(sp);
       }
@@ -434,7 +464,8 @@
       let nl = 0, nu = 0;
       for (const c of text) { if (/[A-Za-z]/.test(c)) { nl++; if (c >= "A" && c <= "Z") nu++; } }
       const caps = nl ? nu / nl : 0;
-      const shout = finditer(SHOUT, text).map(m => [m.index, m.index + m[0].length, m[0]]);
+      const fz = footerZones(text);
+      const shout = finditer(SHOUT, text).filter(m => !fz.some(([a, b]) => a <= m.index && m.index < b)).map(m => [m.index, m.index + m[0].length, m[0]]);
       const shouting = Math.min(1, Math.max(0, (caps - 0.15) * 3)) + Math.min(shout.length, 5) / 5;
       const feats = {};
       FLAG_NAMES.forEach(n => feats[n] = Math.min(tflags[n].length, 5));
@@ -642,15 +673,17 @@
       let reasons = order.slice(0, 4).filter(i => contrib[i] > 0.05 && xv[i] > 0 && UM.features[i] !== "common_tld")
         .map(i => UM.labels[UM.features[i]]);
       const hard = [["ip_host", "Uses a raw IP address instead of a name"], ["lookalike", "Domain imitates a trusted name"],
-        ["punycode", "Uses look-alike foreign characters (punycode)"], ["at_symbol", "Contains '@', which can redirect the link"],
+        ["punycode", "Uses look-alike foreign characters (punycode)"], ["at_authority", "Contains '@', which can redirect the link"],
         ["shortener", "Shortened link hides the destination"]];
       for (const [k, lab] of hard.slice().reverse()) {
         if (st[k]) { const ix = reasons.indexOf(lab); if (ix !== -1) reasons.splice(ix, 1); reasons.unshift(lab); }
       }
+      if (!st.at_authority && reasons.indexOf("Contains '@', which can redirect the link") !== -1)
+        reasons.splice(reasons.indexOf("Contains '@', which can redirect the link"), 1);
       if (st.lookalike) reasons[reasons.indexOf("Domain imitates a trusted name")] = "Domain imitates " + st.lookalike_target;
       if (st.ip_host || st.lookalike || st.punycode) p = Math.max(p, 0.85);
-      if (st.campus_domain && st.n_subdomains <= 2 && !st.at_symbol) { p = Math.min(p, 0.1); reasons = ["Official campus domain"]; }
-      else if (st.trusted_brand && !st.at_symbol && st.n_subdomains <= 3) { p = Math.min(p, 0.2); reasons = ["Known trusted domain"]; }
+      if (st.campus_domain && st.n_subdomains <= 2 && !st.at_authority) { p = Math.min(p, 0.1); reasons = ["Official campus domain"]; }
+      else if (st.trusted_brand && !st.at_authority && st.n_subdomains <= 3) { p = Math.min(p, 0.2); reasons = ["Known trusted domain"]; }
       return {
         url, domain: st.registered_domain, risk_score: pyRound(p, 4), risky: p >= UM.threshold, reasons: reasons.slice(0, 5),
         parts: { host: st.host, registered_domain: st.registered_domain, subdomains: st.n_subdomains, ip_host: !!st.ip_host,
@@ -772,7 +805,7 @@
 
     function analyzeMessage(content, sender, hint) {
       const norm = normaliseRaw(content);
-      const clean = cleanForTfidf(norm);
+      const clean = cleanForTfidf(blankFooters(norm));
       const mf = messageFeatures(norm);
       const vec = vectorise(clean, mf.feats);
       let z = MM.intercept;
@@ -791,7 +824,7 @@
       const fusedRisk = risk;
       const rulesApplied = [];
       // ---- 1. content score (text model + links); dangerous link structure is content
-      if (mf.structs.some(s => s.ip_host || s.lookalike || s.punycode)) {
+      if (mf.structs.some(s => s.ip_host || s.lookalike || s.punycode || s.throwaway_login)) {
         if (INF.struct_floor > risk) rulesApplied.push({ rule: "Dangerous link structure", floor: INF.struct_floor });
         risk = Math.max(risk, INF.struct_floor);
       }
@@ -876,7 +909,7 @@
         }
         if (brandEffect === "lower" || brandEffect === "pretend") rulesApplied.push({ rule: brandEffect === "lower" ? "Brand's real domain" : "Pretends to be a brand", from: beforeBrand, to: risk });
         const danger = CAT.danger_flags.some(n => (mf.feats[n] || 0) > 0) || hits.length > 0 || cat.callback ||
-          mf.structs.some(s => s.ip_host || s.lookalike || s.punycode);
+          mf.structs.some(s => s.ip_host || s.lookalike || s.punycode || s.throwaway_login);
         let catEffect = "none", catRate = 0;
         const before = risk;
         for (const [name, on] of [["category_fake_social", cat.fake_social], ["category_notice_personal_mailbox", cat.notice_personal]]) {
