@@ -29,9 +29,15 @@
   function qa(doc, sel) { const out = []; for (const d of docs(doc)) out.push(...d.querySelectorAll(sel)); return out; }
   function lastVisible(list) { const v = list.filter(visible); return v.length ? v[v.length - 1] : null; }
 
+  // Outlook Safe Links and similar wrappers hide the real address in a parameter; read the real one
+  function unwrapHref(h) {
+    const m = /^https?:\/\/[^/?#]*(?:safelinks\.protection\.outlook\.com\/[^?#]*\?(?:[^#]*&)?url=|google\.[a-z.]{2,6}\/url\?(?:[^#]*&)?(?:q|url)=)([^&#]+)/i.exec(h);
+    if (!m) return h;
+    try { const inner = decodeURIComponent(m[1]); return /^https?:\/\//i.test(inner) ? inner : h; } catch (e) { return h; }
+  }
   function bodyText(el) {
     let t = txt(el);
-    const hrefs = [...el.querySelectorAll("a[href]")].map(a => a.getAttribute("href") || "")
+    const hrefs = [...el.querySelectorAll("a[href]")].map(a => unwrapHref(a.getAttribute("href") || ""))
       .filter(h => /^https?:/i.test(h) && t.indexOf(h) === -1);
     const uniq = [...new Set(hrefs)].slice(0, 15);
     if (uniq.length) t += "\n\nLinks in this email: " + uniq.join(" ");

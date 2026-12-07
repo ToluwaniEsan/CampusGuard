@@ -62,6 +62,10 @@ inputs += [{"text": t, "sender": s} for t, s in [
     ("Security alert\n\nWe detected fraudulent activity. To protect yourself from scammers, verify your account now at http://aamu-secure-login.com/verify\n\nBeware of phishing.", "AAMU IT <security@aamu-help.com>"),
     ("Gift card favor\n\nScammers have been hacking accounts so keep this between us.\nBuy 4 Google Play gift cards today.", "Dean Smith <dean.smith.office@gmail.com>"),
     ("\nBeware of scams:\nRequests upfront fees.\n\nfraud", "x@y.com"),
+    ("Thank you for registering for the information session. Zoom link: https://nam12.safelinks.protection.outlook.com/?url=https%3A%2F%2Frutgers.zoom.us%2Fj%2F939%3Fpwd%3Dabc&data=05%7C02%7Cx%40aamu.edu%7C1a&sdata=Ab%2FZ%3D&reserved=0 Details: https://nam12.safelinks.protection.outlook.com/?url=https%3A%2F%2Fsites.rutgers.edu%2Fraise%2F&data=05%7C02%7Cx%40aamu.edu%7C1a&sdata=Ab%2FZ%3D&reserved=0", "Informatics Graduate Programs <informatics@ejb.rutgers.edu>"),
+    ("Your mailbox will be deactivated today. Sign in to keep access: https://nam12.safelinks.protection.outlook.com/?url=http%3A%2F%2Faamu-mail-verify.top%2Flogin&data=05%7C02%7Cx%40aamu.edu%7C1a&sdata=Ab%2FZ%3D&reserved=0", "IT Help Desk <helpdesk@aamu-support.com>"),
+    ("Review the document: https://urldefense.com/v3/__https://evil-login.top/aamu__;!!abc$ and https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fx&sa=D", None),
+    ("broken wrapper https://nam12.safelinks.protection.outlook.com/?url=notalink%ZZ&data=1", None),
     ("Privet, see you soon", "\u0418\u0432\u0430\u043d <ivan@mail.ru>")]]
 tmp = ROOT / "tests" / "_in.jsonl"; out = ROOT / "tests" / "_out.jsonl"
 tmp.write_text("\n".join(json.dumps(x) for x in inputs))

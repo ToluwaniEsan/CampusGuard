@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .preprocess import RX, _compile, fold_text, normalise_raw
+from .preprocess import RX, _compile, fold_text, normalise_raw, unwrap_url, WRAPPER_SRCS
 from .psl import split_host
 from .brands import BRAND_DOMAIN
 
@@ -613,7 +613,7 @@ def extract_urls(text: str):
         # skip the domain part of an email address (x@aamu.edu)
         if (m.start() > 0 and text[m.start() - 1] == "@") or text[m.end():m.end() + 1] == "@":
             continue
-        out.append((m.start(), m.end(), u))
+        out.append((m.start(), m.end(), unwrap_url(u)))
     return out
 
 

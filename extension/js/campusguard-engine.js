@@ -140,6 +140,22 @@
       });
     }
     function sub(name, rep, t) { P[name].lastIndex = 0; return t.replace(P[name], rep); }
+    // v2.6: Outlook Safe Links, Proofpoint and Google redirects -> the real link (mirrors preprocess.unwrap_url)
+    const WRAPPERS = (M.url_wrappers || []).map(src => rx1(src, "i"));
+    function unwrapUrl(u) {
+      for (let k = 0; k < 2; k++) {
+        let changed = false;
+        for (const re of WRAPPERS) {
+          const m = re.exec(u);
+          if (m) {
+            const inner = m[1].replace(/%([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+            if (/^https?:\/\//i.test(inner)) { u = inner; changed = true; break; }
+          }
+        }
+        if (!changed) return u;
+      }
+      return u;
+    }
     function normaliseRaw(text) {
       if (typeof text !== "string") return "";
       let t = text.split("\r\n").join("\n");
@@ -148,6 +164,7 @@
       t = unescape(t);
       t = sub("zero_width", "", t);
       t = sub("uni_space", " ", t);
+      t = sub("url", m0 => unwrapUrl(m0), t);
       if (P.spaced_word) t = sub("spaced_word", m0 => m0.replace(/[^A-Za-z]/g, ""), t);
       t = sub("header_line", " ", t);
       t = sub("header_token", " ", t);
@@ -387,7 +404,7 @@
       const out = [];
       for (const m of finditer(P.url, text)) {
         if ((m.index > 0 && text[m.index - 1] === "@") || text[m.index + m[0].length] === "@") continue;
-        out.push([m.index, m.index + m[0].length, m[0]]);
+        out.push([m.index, m.index + m[0].length, unwrapUrl(m[0])]);
       }
       return out;
     }

@@ -129,6 +129,31 @@ def _unspace(m):
     return RX["non_letter"].sub("", m.group(0))
 
 
+# v2.6: mail security services rewrite every link (Outlook Safe Links, Proofpoint URL Defense, Google
+# redirects). Score the real destination inside the wrapper, not the wrapper itself.
+WRAPPER_SRCS = [
+    r"^(?:https?://)?[^/?#\s]*safelinks\.protection\.outlook\.com/[^?#\s]*\?(?:[^#\s]*&)?url=([^&#\s]+)",
+    r"^(?:https?://)?(?:www\.)?google\.[a-z.]{2,6}/url\?(?:[^#\s]*&)?(?:q|url)=([^&#\s]+)",
+    r"^(?:https?://)?urldefense\.com/v3/__(.+?)__;",
+]
+WRAPPER_RX = [_compile(p, "i") for p in WRAPPER_SRCS]
+PCT_RX = re.compile(r"%([0-9A-Fa-f]{2})")
+
+
+def unwrap_url(u: str) -> str:
+    for _ in range(2):                     # a wrapper inside a wrapper is unwrapped once more
+        for rx in WRAPPER_RX:
+            m = rx.search(u)
+            if m:
+                inner = PCT_RX.sub(lambda x: chr(int(x.group(1), 16)), m.group(1))
+                if re.match(r"https?://", inner, re.I):
+                    u = inner
+                    break
+        else:
+            return u
+    return u
+
+
 def normalise_raw(text: str) -> str:
     """Keeps URLs/emails/case intact; used before red-flag extraction and for display."""
     if not isinstance(text, str):
@@ -139,6 +164,7 @@ def normalise_raw(text: str) -> str:
     t = unescape(t)
     t = RX["zero_width"].sub("", t)
     t = RX["uni_space"].sub(" ", t)
+    t = RX["url"].sub(lambda m: unwrap_url(m.group(0)), t)        # v2.6: Safe Links etc. -> the real link
     t = RX["spaced_word"].sub(_unspace, t)
     t = RX["header_line"].sub(" ", t)
     t = RX["header_token"].sub(" ", t)
