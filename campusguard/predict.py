@@ -18,12 +18,17 @@ from .brands import brand_of_domain, brand_claimed, link_belongs, BRAND_NAMES, B
 from .category import classify as classify_category, CATEGORY_DISCOUNT, CATEGORY_PULL, DANGER_FLAGS
 from .features import (ENGINEERED_NAMES, FREE_MAIL, TRUSTED_BRANDS, TRUSTED_CAMPUS_DOMAINS, URL_MODEL_FEATURES,
                        URL_MODEL_LABELS, flag_meta, lookalike_of, message_features, sender_profile, url_struct,
-                       awareness_zones, asks_reader)
+                       awareness_zones, asks_reader, gov_domain)
 from .psl import split_host
 from .model import PLACEHOLDERS, TOKEN_RX, analyzer, char_analyzer, r7, tree_predict_explain
 from .preprocess import EMAIL_RE, URL_RE, clean_for_tfidf, fold_text, normalise_raw
 
 MODELS = Path(__file__).resolve().parents[1] / "models"
+
+
+def split_registered(host: str) -> str:
+    sub, sld, suffix = split_host((host or "").lower())
+    return f"{sld}.{suffix}" if suffix else sld
 
 ACTIONS = {
     "sender_lookalike": "Delete it. The sender is pretending to be a trusted address. If unsure, contact the office through aamu.edu.",
@@ -130,6 +135,10 @@ def build_sender_check(prof, effect, rate, content, final, risky_request):
     elif effect == "no_discount":
         formula = f"{pc}% (no change)"
         summary = "The address is official, but the message asks for something risky, so it gets no discount. Real accounts get hacked."
+    elif effect in ("brand", "gov"):
+        formula = f"{pc}% (see the next step)"
+        summary = ("A known company's real domain" if effect == "brand" else "A U.S. government domain") + \
+            ", so the next step checks that every link goes back to it before lowering the risk."
     elif effect == "official_links_elsewhere":
         formula = f"{pc}% (no change)"
         summary = "The address is official, but some links go to other sites, so it gets no discount."
@@ -291,6 +300,8 @@ class CampusGuard:
                 ev = [prof["domain"]] + [e[2] for n in risky_asks for e in evidence.get(n, [])][:2]
                 sender_flags.append({"flag": "sender_trusted_risky_request", "label": label, "why": why,
                                      "contribution": None, "severity": "High", "evidence": ev})
+            elif prof.get("gov"):
+                effect = "gov"                            # handled by the brand step below
             elif brand_of_domain(prof["domain"]):
                 effect = "brand"                          # handled by the brand step below
             elif all_links_official:
@@ -317,6 +328,21 @@ class CampusGuard:
                 brand_effect = "lower"
                 risk = risk * (1.0 - BRAND_DISCOUNT)
                 good.insert(0, f"Sent from {BRAND_NAMES[brand]}'s real domain, and every link goes back to {BRAND_NAMES[brand]}")
+            else:
+                brand_effect = "links_elsewhere" if not links_ok else "risky_request"
+        elif effect == "gov" and not claimed:      # a .mil address calling itself "USAA" is not trusted
+            # a hacked or misused government account would point elsewhere or ask for money, codes or a
+            # reply to a personal mailbox; none of that is allowed here
+            body_freemail = any(split_registered(e.split("@")[-1]) in FREE_MAIL for e in EMAIL_RE.findall(text))
+            risky_gov = any(feats.get(n, 0) > 0 for n in BRAND_RISKY_FLAGS) or cat["callback"] or body_freemail
+            own = prof["domain"]
+            links_ok = (any(gov_domain(r["parts"]["registered_domain"]) for r in url_reports)
+                        and all(gov_domain(r["parts"]["registered_domain"]) or r["parts"]["registered_domain"] == own
+                                or link_belongs(r["parts"]["registered_domain"], "") for r in url_reports))
+            if links_ok and not risky_gov:
+                brand_effect = "lower"
+                risk = risk * (1.0 - BRAND_DISCOUNT)
+                good.insert(0, f"Sent from a U.S. government domain ({own}), and every link goes to a government site")
             else:
                 brand_effect = "links_elsewhere" if not links_ok else "risky_request"
         elif (claimed and prof and prof["domain"] and not hits and brand_of_domain(prof["domain"]) != claimed
@@ -360,7 +386,7 @@ class CampusGuard:
             risk = risk * (1.0 - AWARENESS_DISCOUNT)
             good.insert(0, "Reads as a scam-awareness notice: it describes warning signs and asks you for nothing")
         category = {"id": cat["category"], "label": cat["label"], "signals": cat["signals"], "effect": cat_effect,
-                    "rate": cat_rate, "consistent": cat["consistent"], "brand": brand or claimed, "brand_effect": brand_effect,
+                    "rate": cat_rate, "consistent": cat["consistent"], "brand": brand or claimed or ("government" if effect == "gov" else ""), "brand_effect": brand_effect,
                     "awareness": aware_effect}
         level = self._level(risk)
         if level == "low":

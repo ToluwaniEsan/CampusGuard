@@ -713,6 +713,16 @@ MIXED_SCRIPT_RX = re.compile("(?:[a-zA-Z][\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u
 LOOSE_ADDR_RX = re.compile(r"<\s*([^\s<>@]+@[^\s<>@]+?)\s*>")
 
 
+# v2.6: U.S. government domains (.gov, .mil) can only be registered by government bodies, so a sender
+# there is a real government office unless its From line is forged, which these domains block (DMARC).
+# .edu is deliberately NOT here: hacked student and staff accounts are the most common campus phish.
+GOV_SUFFIXES = ["gov", "mil"]
+
+
+def gov_domain(registered: str) -> bool:
+    return bool(registered) and "." in registered and registered.rsplit(".", 1)[-1] in GOV_SUFFIXES
+
+
 def sender_profile(sender: str | None):
     """Everything the From-line rules look at, so the UI can show its working."""
     if not sender or not sender.strip():
@@ -747,7 +757,8 @@ def sender_profile(sender: str | None):
         if w.strip() not in words:
             words.append(w.strip())
     freemail = registered in FREE_MAIL
-    trusted = registered in TRUSTED_CAMPUS_DOMAINS or registered in TRUSTED_BRANDS or registered in BRAND_DOMAIN
+    gov = gov_domain(registered)
+    trusted = registered in TRUSTED_CAMPUS_DOMAINS or registered in TRUSTED_BRANDS or registered in BRAND_DOMAIN or gov
     hits = []
     if look:
         hits.append(("sender_lookalike", addr, look))
@@ -760,6 +771,7 @@ def sender_profile(sender: str | None):
         hits.append(("sender_random_domain", addr, "has no real domain ending" if rnd == "no_suffix" else "domain name looks machine-made"))
     if hidden:
         hits.append(("sender_hidden_chars", addr, "hidden or mixed-alphabet letters in the name"))
+    prof["gov"] = gov
     prof.update({"address": addr, "local": local_raw, "host": dom, "subdomain": sub, "domain": registered,
                  "freemail": freemail, "official": trusted and not freemail, "lookalike": look,
                  "claims": (["AAMU"] if claims_campus else []) + claims_brand, "official_words": words, "hits": hits})

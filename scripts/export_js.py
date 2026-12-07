@@ -93,6 +93,7 @@ def main():
             "lookalike_keywords": F.LOOKALIKE_KEYWORDS,
             "free_hosts": F.FREE_HOSTS,
             "attack_words": F.ATTACK_WORDS,
+            "gov_suffixes": F.GOV_SUFFIXES,
             "letter_bigrams": F.LETTER_BIGRAMS, "random_domain_min_len": F.RANDOM_DOMAIN_MIN_LEN,
             "random_domain_cutoff": F.RANDOM_DOMAIN_CUTOFF,
         },

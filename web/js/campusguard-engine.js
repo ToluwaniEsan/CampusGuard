@@ -465,6 +465,9 @@
     const HIDDEN_CHARS_RX = /[\u200b-\u200f\u2060\ufeff\u{E0000}-\u{E01EF}]/u;
     const MIXED_SCRIPT_RX = /(?:[a-zA-Z][\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u03ff\u0400-\u04ff][a-zA-Z])/;
     const LOOSE_ADDR_RX = /<\s*([^\s<>@]+@[^\s<>@]+?)\s*>/;
+    // v2.6: U.S. government domains (mirrors features.gov_domain); .edu is left out on purpose
+    const govDomain = r => !!r && r.indexOf(".") !== -1 && (C.gov_suffixes || []).indexOf(r.split(".").pop()) !== -1;
+    function splitRegistered(host) { const [sb, sld, suffix] = splitHost((host || "").toLowerCase()); return suffix ? sld + "." + suffix : sld; }
     function senderProfile(sender) {
       if (!sender || !pyStrip(sender)) return null;
       const dm = DISPLAY.exec(sender);
@@ -496,7 +499,8 @@
       OFFICIAL_DISPLAY_WORDS.filter(w => (display + " ").indexOf(w) !== -1).concat(C.official_local_words.filter(w => local.indexOf(w) !== -1))
         .forEach(w => { const t = pyStrip(w); if (words.indexOf(t) === -1) words.push(t); });
       const freemail = C.free_mail.indexOf(registered) !== -1;
-      const trusted = C.trusted_campus_domains.indexOf(registered) !== -1 || brandKeys.indexOf(registered) !== -1 || !!brandOfDomain(registered);
+      const gov = govDomain(registered);
+      const trusted = C.trusted_campus_domains.indexOf(registered) !== -1 || brandKeys.indexOf(registered) !== -1 || !!brandOfDomain(registered) || gov;
       const hits = [];
       if (look) hits.push(["sender_lookalike", addr, look]);
       if (!trusted && !look && (claimsCampus || (claimsBrand.length && !freemail))) hits.push(["sender_display_mismatch", addr, display]);
@@ -504,6 +508,7 @@
       const rnd = (trusted || look) ? "" : randomDomain(sld, suffix);
       if (rnd) hits.push(["sender_random_domain", addr, rnd === "no_suffix" ? "has no real domain ending" : "domain name looks machine-made"]);
       if (hidden) hits.push(["sender_hidden_chars", addr, "hidden or mixed-alphabet letters in the name"]);
+      prof.gov = gov;
       Object.assign(prof, { address: addr, local: localRaw, host: dom, subdomain: sb, domain: registered, freemail,
         official: trusted && !freemail, lookalike: look, claims: (claimsCampus ? ["AAMU"] : []).concat(claimsBrand), official_words: words, hits });
       return prof;
@@ -549,6 +554,9 @@
         summary = "Official sender and only official links, so the risk drops by " + P(rate) + "%. That's the most a sender can lower it."; }
       else if (effect === "no_discount") { formula = pc + "% (no change)";
         summary = "The address is official, but the message asks for something risky, so it gets no discount. Real accounts get hacked."; }
+      else if (effect === "brand" || effect === "gov") { formula = pc + "% (see the next step)";
+        summary = (effect === "brand" ? "A known company's real domain" : "A U.S. government domain") +
+          ", so the next step checks that every link goes back to it before lowering the risk."; }
       else if (effect === "official_links_elsewhere") { formula = pc + "% (no change)";
         summary = "The address is official, but some links go to other sites, so it gets no discount."; }
       else { formula = pc + "% (no change)"; summary = "Nothing unusual about the sender. The score comes from the content alone."; }
@@ -816,6 +824,8 @@
           const [label, why] = flagMeta("sender_trusted_risky_request");
           const ev = [prof.domain].concat([].concat(...riskyAsks.map(n => (mf.evidence[n] || []).map(e => e[2]))).slice(0, 2));
           senderFlags.push({ flag: "sender_trusted_risky_request", label, why, contribution: null, severity: "High", evidence: ev });
+        } else if (prof.gov) {
+          effect = "gov";                         // handled by the brand step below
         } else if (brandOfDomain(prof.domain)) {
           effect = "brand";                       // handled by the brand step below
         } else if (allLinksOfficial) {
@@ -843,6 +853,18 @@
             brandEffect = "lower";
             risk = risk * (1 - BR.discount);
             good.unshift("Sent from " + BR.names[brand] + "'s real domain, and every link goes back to " + BR.names[brand]);
+          } else brandEffect = !linksOk ? "links_elsewhere" : "risky_request";
+        } else if (effect === "gov" && !claimed) {     // a .mil address calling itself "USAA" is not trusted
+          const bodyFreemail = finditer(P.email, mf.text).some(m => C.free_mail.indexOf(splitRegistered(m[0].split("@").pop())) !== -1);
+          const riskyGov = BR.risky_flags.some(n => (mf.feats[n] || 0) > 0) || cat.callback || bodyFreemail;
+          const own = prof.domain;
+          const linksOk = urlReports.some(r => govDomain(r.parts.registered_domain)) &&
+            urlReports.every(r => govDomain(r.parts.registered_domain) || r.parts.registered_domain === own ||
+              !r.parts.registered_domain || BR.sending_services.indexOf(r.parts.registered_domain) !== -1);
+          if (linksOk && !riskyGov) {
+            brandEffect = "lower";
+            risk = risk * (1 - BR.discount);
+            good.unshift("Sent from a U.S. government domain (" + own + "), and every link goes to a government site");
           } else brandEffect = !linksOk ? "links_elsewhere" : "risky_request";
         } else if (claimed && prof && prof.domain && !hits.length && brandOfDomain(prof.domain) !== claimed &&
                    C.trusted_campus_domains.indexOf(prof.domain) === -1) {
@@ -893,7 +915,7 @@
           }
         }
         category = { id: cat.category, label: cat.label, signals: cat.signals, effect: catEffect, rate: catRate, consistent: cat.consistent,
-          brand: brand || claimed, brand_effect: brandEffect, awareness: awareEffect };
+          brand: brand || claimed || (effect === "gov" ? "government" : ""), brand_effect: brandEffect, awareness: awareEffect };
       }
       const lvl = level(risk);
       if (lvl === "low") {   // v2.3: the general wording flag only explains a warning
