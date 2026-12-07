@@ -337,15 +337,42 @@
       const ends = [text.indexOf(".", i), text.indexOf("!", i), text.indexOf("?", i), text.indexOf("\n", i)].filter(x => x !== -1);
       return text.slice(a, ends.length ? Math.min(...ends) : text.length);
     }
+    // v2.6: scam-awareness passages (mirrors features.awareness_zones)
+    const AW = M.awareness || null;
+    const AW_CUE = AW ? rx1(AW.cue, "i") : null, AW_ACT = AW ? rx1(AW.act, "i") : null;
+    const AW_ACT_WORDS = AW ? rx1(AW.act_words, "i") : null, AW_IMP = AW ? rx1(AW.imperative, "i") : null;
+    function awarenessZones(text) {
+      const paras = []; let pos = 0;
+      const re = /\n[ \t]*\n/g; let m;
+      while ((m = re.exec(text)) !== null) { paras.push([pos, m.index]); pos = m.index + m[0].length; }
+      paras.push([pos, text.length]);
+      const zones = []; let carry = false;
+      for (const [a, b] of paras) {
+        const chunk = text.slice(a, b);
+        if (!pyStrip(chunk)) continue;
+        const hit = AW_CUE.test(chunk);
+        if (hit || carry) zones.push([a, b]);
+        carry = chunk.split("\n").some(l => l.replace(/\s+$/, "").endsWith(":") && AW_CUE.test(l));
+      }
+      return zones;
+    }
+    function lineAt(text, i) { const a = (i > 0 ? text.lastIndexOf("\n", i - 1) : -1) + 1; const b = text.indexOf("\n", i); return text.slice(a, b !== -1 ? b : text.length); }
+    function asksReader(text) {
+      if (AW_ACT_WORDS.test(text)) return true;
+      return text.split(/[.!?\n]/).some(x => AW_IMP.test(x));
+    }
     function findTextFlags(text) {
       const out = {};
       const folded = foldText(text);   // same length: offsets point into text
+      const zones = AW ? awarenessZones(folded) : [];
       for (const f of TEXT_FLAGS) {
         let spans = [];
         for (const re of f.res) {
           for (const m of finditer(re, folded)) {
             if (m[0].length === 0) continue;
             if (M.negated_flags.indexOf(f.name) !== -1 && NEG.test(sentence(folded, m.index))) continue;
+            if (AW && AW.flags.indexOf(f.name) !== -1 && zones.some(([a, b]) => a <= m.index && m.index < b) &&
+                !AW_ACT.test(lineAt(folded, m.index)) && !AW_IMP.test(sentence(folded, m.index))) continue;
             spans.push([m.index, m.index + m[0].length, text.slice(m.index, m.index + m[0].length)]);
           }
         }
@@ -359,7 +386,7 @@
     function extractUrls(text) {
       const out = [];
       for (const m of finditer(P.url, text)) {
-        if (m.index > 0 && text[m.index - 1] === "@") continue;
+        if ((m.index > 0 && text[m.index - 1] === "@") || text[m.index + m[0].length] === "@") continue;
         out.push([m.index, m.index + m[0].length, m[0]]);
       }
       return out;
@@ -832,8 +859,24 @@
           good.unshift(cat.label + " email whose links all go back to the sender");
         }
         if (catEffect !== "none") rulesApplied.push({ rule: "Email type: " + cat.label, from: before, to: risk });
+        // ---- 3b. scam-awareness notice (v2.6)
+        let awareEffect = "none";
+        if (AW) {
+          const ft = foldText(mf.text);
+          const own = (prof && prof.domain) || "";
+          const linksHome = urlReports.every(r => { const d = r.parts.registered_domain;
+            return C.trusted_campus_domains.indexOf(d) !== -1 || brandKeys.indexOf(d) !== -1 || !!brandOfDomain(d) || (own !== "" && d === own); });
+          if (awarenessZones(ft).length >= AW.min_passages && !asksReader(ft) && linksHome && !danger &&
+              effect !== "raise" && catEffect !== "lower" && brandEffect !== "lower") {
+            awareEffect = "lower";
+            const b4 = risk;
+            risk = risk * (1 - AW.discount);
+            good.unshift("Reads as a scam-awareness notice: it describes warning signs and asks you for nothing");
+            rulesApplied.push({ rule: "Scam-awareness notice", from: b4, to: risk });
+          }
+        }
         category = { id: cat.category, label: cat.label, signals: cat.signals, effect: catEffect, rate: catRate, consistent: cat.consistent,
-          brand: brand || claimed, brand_effect: brandEffect };
+          brand: brand || claimed, brand_effect: brandEffect, awareness: awareEffect };
       }
       const lvl = level(risk);
       if (lvl === "low") {   // v2.3: the general wording flag only explains a warning

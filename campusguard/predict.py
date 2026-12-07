@@ -17,7 +17,8 @@ import numpy as np
 from .brands import brand_of_domain, brand_claimed, link_belongs, BRAND_NAMES, BRAND_TYPE
 from .category import classify as classify_category, CATEGORY_DISCOUNT, CATEGORY_PULL, DANGER_FLAGS
 from .features import (ENGINEERED_NAMES, FREE_MAIL, TRUSTED_BRANDS, TRUSTED_CAMPUS_DOMAINS, URL_MODEL_FEATURES,
-                       URL_MODEL_LABELS, flag_meta, lookalike_of, message_features, sender_profile, url_struct)
+                       URL_MODEL_LABELS, flag_meta, lookalike_of, message_features, sender_profile, url_struct,
+                       awareness_zones, asks_reader)
 from .psl import split_host
 from .model import PLACEHOLDERS, TOKEN_RX, analyzer, char_analyzer, r7, tree_predict_explain
 from .preprocess import EMAIL_RE, URL_RE, clean_for_tfidf, fold_text, normalise_raw
@@ -53,6 +54,10 @@ BRAND_PULL = 0.30
 BRAND_RISKY_FLAGS = ["asks_for_secrets", "upfront_payment", "gift_card_request", "sensitive_info"]
 # social sites carry links people posted; those may point anywhere, as long as none looks dangerous
 BRAND_OPEN_LINK_TYPES = ["social"]
+# v2.6: a scam-awareness notice (warning passages, no request of its own, no outside links) is lowered by
+# at most this share. It never applies with a dangerous link, a suspicious sender or a call-this-number charge.
+AWARENESS_DISCOUNT = 0.25
+AWARENESS_MIN_PASSAGES = 2
 # --- From line: the content leads, the sender only nudges (v2.2) -----------------------
 # A suspicious sender closes at most this share of the gap between the content score and 100%.
 SENDER_PULL = {"sender_lookalike": 0.30, "sender_display_mismatch": 0.20, "sender_freemail": 0.20, "sender_random_domain": 0.20, "sender_hidden_chars": 0.30}
@@ -342,8 +347,21 @@ class CampusGuard:
             cat_effect, cat_rate = "lower", CATEGORY_DISCOUNT
             risk = risk * (1.0 - CATEGORY_DISCOUNT)
             good.insert(0, f"{cat['label']} email whose links all go back to the sender")
+        # ---- 3b. scam-awareness notice (v2.6)
+        folded_text = fold_text(text)
+        zones = awareness_zones(folded_text)
+        own = (prof or {}).get("domain", "")
+        links_home = all(d in TRUSTED_CAMPUS_DOMAINS or d in TRUSTED_BRANDS or brand_of_domain(d) or (own and d == own)
+                         for d in (r["parts"]["registered_domain"] for r in url_reports))
+        aware_effect = "none"
+        if (len(zones) >= AWARENESS_MIN_PASSAGES and not asks_reader(folded_text) and links_home
+                and not danger and effect != "raise" and cat_effect != "lower" and brand_effect != "lower"):
+            aware_effect = "lower"
+            risk = risk * (1.0 - AWARENESS_DISCOUNT)
+            good.insert(0, "Reads as a scam-awareness notice: it describes warning signs and asks you for nothing")
         category = {"id": cat["category"], "label": cat["label"], "signals": cat["signals"], "effect": cat_effect,
-                    "rate": cat_rate, "consistent": cat["consistent"], "brand": brand or claimed, "brand_effect": brand_effect}
+                    "rate": cat_rate, "consistent": cat["consistent"], "brand": brand or claimed, "brand_effect": brand_effect,
+                    "awareness": aware_effect}
         level = self._level(risk)
         if level == "low":
             # v2.3: the general wording flag only explains a warning; on a safe verdict it confuses

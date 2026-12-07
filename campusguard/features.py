@@ -523,11 +523,66 @@ def _sentence(text: str, i: int) -> str:
     return text[a:min(ends) if ends else len(text)]
 
 
+# v2.6: scam-AWARENESS notices ("Be cautious if an employer: requests upfront fees...") describe scam
+# tactics to warn people; they don't ask for anything. Warning signs found inside such a passage are
+# not counted, unless that line itself carries a link or tells the reader to act (click, verify, log in...),
+# which is how a phisher would hide a real request inside warning language.
+AWARE_CUE_SRC = (r"\b(?:scam(?:mer)?s?|fraud(?:ulent|sters?)?|phishing|be (?:cautious|careful|wary|alert|vigilant)|beware"
+                 r"|warning signs?|red flags?|too good to be true|protect yourself|report (?:any |all )?suspicious)\b")
+AWARE_ACT_SRC = (r"\b(?:(?:click|tap) (?:here|below|the (?:link|button)|this link|on the link)|log ?in|sign ?in|verify your|confirm your|update your|validate your|reactivate|unlock"
+                 r"|reply (?:with|to this)|send (?:me|us) (?:your|the)|call (?:me|us) (?:now|today|immediately))\b"
+                 r"|https?://|www\.")
+AWARE_CUE_RX = _compile(AWARE_CUE_SRC, "i")
+# the same "act now" words without the link part, to check a whole notice asks for nothing
+AWARE_ACT_WORDS_SRC = AWARE_ACT_SRC.split("|https?://")[0]
+AWARE_ACT_WORDS_RX = _compile(AWARE_ACT_WORDS_SRC, "i")
+AWARE_ACT_RX = _compile(AWARE_ACT_SRC, "i")
+# a sentence that starts by telling the reader to do something risky is a request, even inside warning language
+AWARE_IMPERATIVE_SRC = (r"^[^a-z0-9]*(?:please\s+)?(?:buy|send|pay|wire|transfer|deposit|purchase|share|provide|enter|submit"
+                        r"|reply|text|email|download|open|go to|visit|call)\b")
+AWARE_IMPERATIVE_RX = _compile(AWARE_IMPERATIVE_SRC, "i")
+AWARE_FLAGS = [n for n in TEXT_FLAG_NAMES if n != "impersonation"]
+
+
+def asks_reader(text: str) -> bool:
+    """True if any sentence tells the reader to act (click here, verify your..., buy..., send...)."""
+    if AWARE_ACT_WORDS_RX.search(text):
+        return True
+    return any(AWARE_IMPERATIVE_RX.search(x) for x in re.split(r"[.!?\n]", text))
+
+
+def awareness_zones(text: str) -> list:
+    """Character ranges of warning passages: a paragraph that mentions scams/fraud/phishing or tells the
+    reader to be cautious, plus the paragraph after one that ends with a colon ("Be cautious if an employer:")."""
+    paras, pos = [], 0
+    for m in re.finditer(r"\n[ \t]*\n", text):
+        paras.append((pos, m.start())); pos = m.end()
+    paras.append((pos, len(text)))
+    zones, carry = [], False
+    for a, b in paras:
+        chunk = text[a:b]
+        if not chunk.strip():
+            continue
+        hit = bool(AWARE_CUE_RX.search(chunk))
+        if hit or carry:
+            zones.append((a, b))
+        # a warning heading that introduces a list ("Be cautious if an employer:") covers the next paragraph too
+        carry = any(l.rstrip().endswith(":") and AWARE_CUE_RX.search(l) for l in chunk.split("\n"))
+    return zones
+
+
+def _line(text: str, i: int) -> str:
+    a = text.rfind("\n", 0, i) + 1
+    b = text.find("\n", i)
+    return text[a:b if b != -1 else len(text)]
+
+
 def find_text_flags(text: str) -> dict:
     """{flag: [(start, end, match)]}. Credential/personal-data cues inside a reassurance
     ('we will never ask for your password') are ignored."""
     out = {}
     folded = fold_text(text)      # same length: offsets point into `text`
+    zones = awareness_zones(folded)
     for name in TEXT_FLAG_NAMES:
         spans = []
         for rx in TEXT_FLAG_RX[name]:
@@ -535,6 +590,10 @@ def find_text_flags(text: str) -> dict:
                 if m.end() == m.start():
                     continue
                 if name in NEGATED_FLAGS and NEGATION_RX.search(_sentence(folded, m.start())):
+                    continue
+                if (name in AWARE_FLAGS and any(a <= m.start() < b for a, b in zones)
+                        and not AWARE_ACT_RX.search(_line(folded, m.start()))
+                        and not AWARE_IMPERATIVE_RX.search(_sentence(folded, m.start()))):
                     continue
                 spans.append((m.start(), m.end(), text[m.start():m.end()]))
         spans.sort(key=lambda s: (s[0], -s[1]))
@@ -552,7 +611,7 @@ def extract_urls(text: str):
     for m in RX["url"].finditer(text):
         u = m.group(0)
         # skip the domain part of an email address (x@aamu.edu)
-        if m.start() > 0 and text[m.start() - 1] == "@":
+        if (m.start() > 0 and text[m.start() - 1] == "@") or text[m.end():m.end() + 1] == "@":
             continue
         out.append((m.start(), m.end(), u))
     return out

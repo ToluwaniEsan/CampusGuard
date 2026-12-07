@@ -38,7 +38,7 @@ PATTERNS = {
             r"(?:[a-z0-9-]+\.)+(?:com|net|org|edu|gov|mil|info|biz|io|co|ru|cn|xyz|top|online|site|club|live|me|"
             r"us|uk|tk|ml|ga|cf|gq|ly|gl|gd|to|cc|ws|su|pw|icu|app|dev|ai|tv|ng|in|de|fr|ca|au|br|shop|store|"
             r"link|click|work|support|help|cloud|page|digital|services|today|vip|buzz|rest|fit|monster|ac|ms)"
-            r"(?:/[^\s<>\"')\]]*)?)", "i"),
+            r"(?![a-z0-9@-])(?:/[^\s<>\"')\]]*)?)", "i"),
     "email": (r"\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b", "i"),
     "source_names": (r"\b(?:jose|monkey\.org|monkey|nazario|enron|ect|hou|hpl|kaminski|vince|corp|"
                      r"spamassassin|exmh|razor|sourceforge|zzzz|geocrawler|fork|xent|lockergnome|freshrpms|"
